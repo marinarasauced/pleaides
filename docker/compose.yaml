@@ -1,0 +1,38 @@
+
+name: pleaides
+
+services:
+
+  dev:
+
+    build:
+      context: .
+      args:
+        BASE_IMAGE: ${BASE_IMAGE}
+        UID: ${UID}
+        GID: ${GID}
+        USERNAME: ${USERNAME}
+
+    image: ${IMAGE}
+    hostname: pleaides
+    network_mode: host
+    ipc: host
+    stdin_open: true
+    tty: true
+
+    volumes:
+      # build configuration (read-only)
+      - ${CONTEXT}/blueprint.yaml:/home/${USERNAME}/blueprint.yaml:ro
+      - ${CONTEXT}/libraries:/home/${USERNAME}/libraries
+      # libraries
+      - lib-build:/home/${USERNAME}/.libraries/build
+      - lib-install:/home/${USERNAME}/.libraries/install
+      # other
+      - cache-shell:/home/${USERNAME}/.cache/shell
+
+volumes:
+  # libraries
+  lib-build:
+  lib-install:
+  # other
+  cache-shell:
