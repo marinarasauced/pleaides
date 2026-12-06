@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+os_name=$(. /etc/os-release 2>/dev/null && printf '%s' "${PRETTY_NAME:-unknown}" || printf 'unknown')
+echo "OS: ${os_name} ($(uname -m))"
+c++ --version | head -n1
+cmake --version | head -n1
+echo "ninja $(ninja --version)"
+ctest --version | head -n1
+
+dir=$(mktemp -d)
+trap 'rm -rf "${dir}"' EXIT
+
+cat > "${dir}/CMakeLists.txt" <<'EOF'
+cmake_minimum_required(VERSION 3.16)
+project(doctor_check LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+add_executable(check main.cpp)
+EOF
+
+cat > "${dir}/main.cpp" <<'EOF'
+#include <array>
+#include <iostream>
+#include <span>
+
+consteval int expected_size() { return 3; }
+
+int main() {
+    std::array<int, expected_size()> arr{1, 2, 3};
+    std::span<const int> view(arr);
+    if (view.size() != 3) return 1;
+    std::cout << "doctor_check_ok\n";
+    return 0;
+}
+EOF
+
+cmake -S "${dir}" -B "${dir}/build" -G Ninja -DCMAKE_BUILD_TYPE=Release >/dev/null
+cmake --build "${dir}/build" >/dev/null
+out=$("${dir}/build/check")
+if [ "${out}" != "doctor_check_ok" ]; then
+    echo "FAIL : unexpected output from C++ test binary: ${out}" >&2
+    exit 1
+fi
+
+workspace --check
+echo "OK : C++20 toolchain (CMake + Ninja) works"

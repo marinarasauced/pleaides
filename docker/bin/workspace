@@ -1,0 +1,775 @@
+#!/usr/bin/python3
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import functools
+import hashlib
+import heapq
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+from collections.abc import Callable, Generator, Iterable, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, TextIO
+
+import yaml
+
+
+SKIPPABLE = {
+    ".git",
+    "build",
+    "install",
+    ".libraries",
+    ".vscode",
+    ".cache",
+}
+INSTALLABLE = (
+    ("CMAKE_PREFIX_PATH", ""),
+    ("LD_LIBRARY_PATH", "/lib"),
+    ("PKG_CONFIG_PATH", "/lib/pkgconfig"),
+    ("PATH", "/bin"),
+)
+STYLES = {
+    "run":     "1;36",
+    "ok":      "32",
+    "skip":    "32",
+    "stale":   "33",
+    "clean":   "1;35",
+    "command": "1;94",
+    "error":   "1;31",
+    "note":    "36",
+    "output":  "38;5;250",
+}
+
+
+class BlueprintError(Exception):
+    """
+    Error in `blueprint.yaml`.
+    """
+
+
+def colored(
+        stream: TextIO
+    ) -> bool:
+    """
+    Returns true if color is enabled or false otherwise.
+    """
+    return stream.isatty() and os.environ.get("COLORED", "1") != "0" and os.environ.get("TERM") != "dumb"
+
+
+def paint(
+        text: str,
+        style: str,
+        stream: TextIO = sys.stdout
+    ) -> str:
+    """
+    Returns `text` in the color of `style` or `text` if `stream` has no color.
+    """
+    if not colored(stream=stream):
+        return text
+    return f"\033[{STYLES[style]}m{text}\033[0m"
+
+
+@contextlib.contextmanager
+def output(
+    ) -> Generator[None, None, None]:
+    """
+    Shows the output of a command in off-white and resets the color after the commands.
+    """
+    color = colored(stream=sys.stdout)
+    if color:
+        sys.stdout.write(f"\033[{STYLES['output']}m")
+        sys.stdout.flush()
+    try:
+        yield
+    finally:
+        if color:
+            sys.stdout.write("\033[0m")
+            sys.stdout.flush()
+
+
+@dataclass
+class Library:
+    """
+    Library as in `libraries[]` from the blueprint.
+    """
+    name: str
+    path: Path
+    depends: list[str]
+    cmake_generator: str
+    cmake_build_type: str
+    cmake_args: list[str]
+    env: dict[str, str]
+    test: bool
+    test_args: list[str]
+    skip: bool
+
+
+def _env(
+        value: Any,
+        what: str
+    ) -> dict[str, str]:
+    """
+    Returns `value` as a mapping of strings with the environment variables expanded.
+    """
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise BlueprintError(f"{what} : expected a mapping")
+    return {str(k): os.path.expandvars(str(v)) for k, v in value.items()}
+
+
+def _keys(
+        entry: Any,
+        allowed: Iterable[str],
+        what: str
+    ) -> None:
+    """
+    Raises a BlueprintError if `entry` is not a mapping or has a key that is not in `allowed`.
+    """
+    if not isinstance(entry, dict):
+        raise BlueprintError(f"{what} : expected a mapping")
+    unknown = set(entry) - set(allowed)
+    if unknown:
+        raise BlueprintError(f"{what} : unknown keys {sorted(unknown)}")
+
+
+def _list(
+        value: Any,
+        what: str
+    ) -> list[str]:
+    """
+    Returns `value` as a list of strings with the environment variables expanded.
+    """
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [os.path.expandvars(v) for v in shlex.split(value)]
+    if not isinstance(value, list):
+        raise BlueprintError(f"{what} : expected a list")
+    return [os.path.expandvars(str(v)) for v in value]
+
+
+def _sort_libraries(
+        items: Sequence[Library],
+        dependencies: Callable[[Library], Iterable[str]],
+        kind: str   
+    ) -> list[Library]:
+    """
+    Returns `items` in dependency order with the list order for items that do not depend on each other.
+    """
+    index: dict[str, int] = {item.name: i for i, item in enumerate(items)}
+    pending: dict[str, set[str]] = {item.name: {d for d in dependencies(item) if d in index} for item in items}
+    users: dict[str, list[str]] = {name: [] for name in index}
+    for name, ds in pending.items():
+        for d in ds:
+            users[d].append(name)
+    ready: list[int] = [index[name] for name, ds in pending.items() if not ds]
+    heapq.heapify(ready)
+    ordered: list[Library] = []
+    while ready:
+        item = items[heapq.heappop(ready)]
+        ordered.append(item)
+        for user in users[item.name]:
+            pending[user].discard(item.name)
+            if not pending[user]:
+                heapq.heappush(ready, index[user])
+    if len(ordered) < len(items):
+        blocked = [item.name for item in items if pending[item.name]]
+        raise BlueprintError(f"{kind} : dependency cycle, or a dependency on a cycle : {', '.join(blocked)}")
+    return ordered
+
+
+class Blueprint:
+    """
+    Contents of `blueprint.yaml`.
+    """
+    file: Path
+    root: Path
+    lib_build: Path
+    lib_install: Path
+    jobs: int
+    cmake_generator: str
+    cmake_build_type: str
+    cmake_args: list[str]
+    libraries: list[Library]
+
+    def __init__(self,
+            path: Path,
+            paths_only: bool = False
+        ) -> None:
+        """
+        Reads and checks the blueprint at `path`.
+        """
+        self.file = path.resolve()
+        self.root = self.file.parent
+        data = yaml.safe_load(self.file.read_text()) or {}
+        _keys(entry=data, allowed=("version", "paths", "defaults", "libraries"), what="blueprint")
+        if data.get("version", 1) != 1:
+            raise BlueprintError("blueprint : only version 1 is known")
+
+        self._parse_paths(paths=data.get("paths") or {})
+        if paths_only:
+            return
+        self._parse_defaults(defaults=data.get("defaults") or {})
+        self._parse_libraries(entries=data.get("libraries") or [])
+
+    def _path(
+            self,
+            value: Any
+        ) -> Path:
+        """
+        Returns `value` as a path with the environment variables expanded.
+        """
+        path = Path(os.path.expandvars(str(value)))
+        return path if path.is_absolute() else self.root / path
+
+    def _parse_paths(
+            self,
+            paths: Any
+        ) -> None:
+        """
+        Reads `paths` ; i.e., the library build and install folders.
+        """
+        _keys(entry=paths, allowed=("library_build", "library_install"), what="paths")
+        self.lib_build = self._path(value=paths.get("library_build", "libraries/build"))
+        self.lib_install = self._path(value=paths.get("library_install", "libraries/install"))
+
+    def _parse_defaults(
+            self,
+            defaults: Any
+    ) -> None:
+        """
+        Reads `defaults` ; i.e., the job count and the CMake defaults.
+        """
+        _keys(entry=defaults, allowed=("jobs", "cmake"), what="defaults")
+        self.jobs = int(defaults.get("jobs") or os.cpu_count() or 1)
+
+        cmake = defaults.get("cmake") or {}
+        _keys(entry=cmake, allowed=("generator", "build_type", "args"), what="defaults.cmake")
+        self.cmake_generator = cmake.get("generator", "Ninja")
+        self.cmake_build_type = cmake.get("build_type", "Release")
+        self.cmake_args = _list(value=cmake.get("args"), what="defaults.cmake.args")
+
+    def _parse_libraries(
+            self,
+            entries: Any
+        ) -> None:
+        """
+        Reads `libraries`, checks each path and each dependency, and sorts the libraries in dependency order.
+        """
+        self.libraries = []
+        names: set[str] = set()
+        for i, entry in enumerate(entries):
+            what = f"libraries[{i}]"
+            _keys(entry=entry, allowed=("name", "path", "depends", "build_type", "generator", "cmake_args", "env", "test", "test_args", "skip"), what=what)
+            if "name" not in entry or "path" not in entry:
+                raise BlueprintError(f"{what} : 'name' and 'path' are required")
+            name = str(entry["name"])
+            what = f"library {name}"
+            if name in names:
+                raise BlueprintError(f"{what} : name is used two times")
+            path = self._path(value=entry["path"])
+            if not (path / "CMakeLists.txt").is_file():
+                raise BlueprintError(f"{what} : no CMakeLists.txt in {path}")
+            depends = _list(value=entry.get("depends"), what=what)
+            names.add(name)
+            self.libraries.append(Library(
+                name=name,
+                path=path,
+                depends=depends,
+                cmake_build_type=entry.get("build_type", self.cmake_build_type),
+                cmake_generator=entry.get("generator", self.cmake_generator),
+                cmake_args=self.cmake_args + _list(entry.get("cmake_args"), what),
+                env=_env(entry.get("env"), what),
+                test=bool(entry.get("test", False)),
+                test_args=_list(entry.get("test_args"), what),
+                skip=bool(entry.get("skip", False)),
+            ))
+
+        for library in self.libraries:
+            for dependency in library.depends:
+                if dependency not in names:
+                    raise BlueprintError(f"library {library.name} : depends on '{dependency}' which is not a listed library")
+        self.libraries = _sort_libraries(items=self.libraries, dependencies=lambda library: library.depends, kind="libraries")
+
+
+def fingerprint(
+        paths: Iterable[Path | str]
+    ) -> str:
+    """
+    Returns the hash of a the file list under each of `paths`.
+    """
+    hash = hashlib.sha256()
+    for root in paths:
+        root = Path(root)
+        rows: list[str] = []
+        for directorypath, directorynames, filenames in os.walk(root):
+            directorynames[:] = [d for d in directorynames if d not in SKIPPABLE]
+            for file in filenames:
+                path = os.path.join(directorypath, file)
+                try:
+                    st = os.stat(path)
+                except FileNotFoundError:
+                    continue
+                rows.append(f"{os.path.relpath(path, root)} {st.st_size} {st.st_mtime_ns}")
+        rows.sort()
+        hash.update(f"{root}\n".encode())
+        hash.update("\n".join(rows).encode())
+    return hash.hexdigest()
+
+
+def digest(
+        *parts: Any
+    ) -> str:
+    """
+    Returns the sha256 of `parts` as JSON.
+    """
+    return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def prepend(
+        env: dict[str, str],
+        variable: str,
+        value: str
+    ) -> None:
+    """
+    Adds `value` first in the path list `var` of `env` and removes the other copies of it.
+    """
+    items = [x for x in env.get(variable, "").split(os.pathsep) if x and x != value]
+    env[variable] = os.pathsep.join([value] + items)
+
+
+def environment(
+        blueprint: Blueprint,
+        env: dict[str, str]
+    ) -> dict[str, str]:
+    """
+    Adds the library install prefix to the path variables of `env`.
+    """
+    for variable, subdirectory in INSTALLABLE:
+        prepend(env=env, variable=variable, value=f"{blueprint.lib_install}{subdirectory}")
+    return env
+
+
+@dataclass
+class Step:
+    """
+    One unit of work.
+    """
+    name: str
+    label: str
+    stamp: Path
+    key: Callable[[], Any]
+    run: Callable[[], Any]
+    dependencies: list[str] = field(default_factory=list)
+    hash: str | None = None
+
+
+class Runner:
+    """
+    Steps made from the blueprint with their hashes, stamps, and the commands that run them.
+    """
+    def __init__(
+            self,
+            blueprint: Blueprint,
+            args: argparse.Namespace
+        ) -> None:
+        """
+        Makes the steps of the `blueprint`.
+        """
+        self.blueprint = blueprint
+        self.args = args
+
+        self.lib_stamps = blueprint.lib_build / ".stamps"
+        self.steps: dict[str, Step] = {}
+        self.order: list[str] = []
+        self._plan()
+
+    @functools.cached_property
+    def env(
+            self
+        ) -> dict[str, str]:
+        """
+        Returns the environment.
+        """
+        return environment(blueprint=self.blueprint, env=dict(os.environ))
+
+    def _add(
+            self,
+            name: str,
+            label: str,
+            stamp: Path,
+            key: Callable[[], Any],
+            run: Callable[[], None],
+            dependencies: Iterable[str] = ()
+        ) -> None:
+        """
+        Adds a step at the end of the order.
+        """
+        self.steps[name] = Step(name=name, label=label, stamp=stamp, key=key, run=run, dependencies=list(dict.fromkeys(dependencies)))
+        self.order.append(name)
+
+    def _plan(
+            self
+        ) -> None:
+        """
+        Adds the steps of the libraries in dependency order.
+        """
+        for library in self.blueprint.libraries:
+            if not library.skip:
+                self._plan_library(library=library)
+
+    def _plan_library(
+            self,
+            library: Library
+        ) -> None:
+        """
+        Adds the build step of `library` and its test step if `test` is true.
+        """
+        name = library.name
+        self._add(name=f"{name}/build", label=f"library {name}", stamp=self.lib_stamps / name / "build", key=lambda library=library: [fingerprint(paths=[library.path]), self._lib_commands(library=library), library.env], run=lambda library=library: self._lib_build(library=library), dependencies=[f"{d}/build" for d in library.depends if f"{d}/build" in self.steps])
+        if library.test:
+            self._add(name=f"{name}/test", label=f"library {name} test", stamp=self.lib_stamps / name / "test", key=lambda library=library: [library.test_args], run=lambda library=library: self._lib_test(library=library), dependencies=[f"{name}/build"])
+
+    def select(
+            self,
+            targets: Sequence[str],
+            progressive: bool
+        ) -> list[str]:
+        """
+        Returns the names of the steps to run in blueprint order.
+        """
+        if not targets:
+            names = list(self.order)
+        else:
+            chosen: set[str] = set()
+            for t in targets:
+                matches = [s for s in self.order if s == t or s.rsplit("/", 1)[0] == t]
+                if not matches:
+                    raise BlueprintError(f"unknown target '{t}' (see --list)")
+                chosen.update(matches)
+            todo = list(chosen)
+            while todo:
+                s = todo.pop()
+                for d in self.steps[s].dependencies:
+                    if d not in chosen and progressive:
+                        chosen.add(d)
+                        todo.append(d)
+            names = [s for s in self.order if s in chosen]
+        if self.args.no_test:
+            names = [s for s in names if not s.endswith("/test")]
+        return names
+
+    def targets(
+            self
+        ) -> list[str]:
+        """
+        Returns the names of all targets in blueprint order.
+        """
+        return [library.name for library in self.blueprint.libraries]
+
+    def hash(
+            self,
+            step: Step
+        ) -> str:
+        """
+        Returns the has of the inputs of `step` ad of the hases of its upstream.
+        """
+        if step.hash is None:
+            dep_hashes = [self.hash(step=self.steps[d]) for d in step.dependencies]
+            step.hash = digest(step.key(), dep_hashes)
+        return step.hash
+
+    def stamped(
+            self,
+            step: Step
+        ) -> bool:
+        """
+        Returns true if the stamp file of `step` has the current hash.
+        """
+        try:
+            return step.stamp.read_text().strip() == self.hash(step)
+        except FileNotFoundError:
+            return False
+
+    def sh(
+            self,
+            command: Sequence[str | Path],
+            working: Path,
+            extra: dict[str, str] | None = None
+        ) -> None:
+        """
+        Prints `command` and runs it in the current `working` directory.
+        """
+        e = dict(self.env)
+        e.update(extra or {})
+        print(paint("       $ " + shlex.join(map(str, command)), "command"), flush=True)
+        with output():
+            subprocess.run([str(c) for c in command], cwd=working, env=e, check=True)
+
+    def execute(
+            self,
+            names: Sequence[str]
+        ) -> None:
+        """
+        Runs each step in `names` whose stamp is not current and then replaces those stamps.
+        """
+        for name in names:
+            step = self.steps[name]
+            if not self.args.force and self.stamped(step=step):
+                print(paint(f"[skip] {step.label}", "skip"), flush=True)
+                continue
+            print(paint(f"[run]  {step.label}", "run"), flush=True)
+            if self.args.smoke:
+                continue
+            step.run()
+            step.hash = None
+            h = self.hash(step=step)
+            step.stamp.parent.mkdir(parents=True, exist_ok=True)
+            step.stamp.write_text(h + "\n")
+
+    def _bdir(
+            self, 
+            library: Library
+        ) -> Path:
+        """
+        Returns the CMake build folder of `library`.
+        """
+        return self.blueprint.lib_build / library.name
+
+    @staticmethod
+    def _cmake_cache_value(cache: Path, key: str) -> str | None:
+        """
+        Returns the value of `key` in a CMakeCache.txt file.
+        """
+        prefix = f"{key}:"
+        for line in cache.read_text().splitlines():
+            if line.startswith(prefix) and "=" in line:
+                return line.split("=", 1)[1]
+        return None
+
+    def _lib_commands(
+            self,
+            library: Library
+        ) -> list[list[str | Path]]:
+        """
+        Returns the configure, build, and install commands of `library`.
+        """
+        bdir = self._bdir(library=library)
+        configure: list[str | Path] = [
+            "cmake", "-S", library.path, "-B", bdir, "-G", library.cmake_generator,
+            f"-DCMAKE_BUILD_TYPE={library.cmake_build_type}",
+            f"-DCMAKE_INSTALL_PREFIX={self.blueprint.lib_install}",
+            f"-DCMAKE_PREFIX_PATH={self.blueprint.lib_install}",
+            *library.cmake_args,
+        ]
+        return [
+            configure,
+            ["cmake", "--build", bdir, "--parallel", str(self.blueprint.jobs)],
+            ["cmake", "--install", bdir],
+        ]
+
+    def _lib_build(
+            self,
+            library: Library
+        ) -> None:
+        """
+        Configures, builds, and installs `library`.
+        """
+        bdir = self._bdir(library=library)
+        cache = bdir / "CMakeCache.txt"
+        if cache.is_file():
+            reason = None
+            if self._cmake_cache_value(cache=cache, key="CMAKE_GENERATOR") != library.cmake_generator:
+                reason = "generator changed"
+            else:
+                source = self._cmake_cache_value(cache=cache, key="CMAKE_HOME_DIRECTORY")
+                if source and Path(source).resolve() != library.path.resolve():
+                    reason = "source path changed"
+            if reason is not None:
+                print(paint(f"       {reason} : removing {bdir}", "note"))
+                shutil.rmtree(bdir)
+        for command in self._lib_commands(library=library):
+            self.sh(command=command, working=library.path, extra=library.env)
+
+    def _lib_test(
+            self,
+            library: Library
+        ) -> None:
+        """
+        Runs ctest for `library`.
+        """
+        bdir = self._bdir(library=library)
+        self.sh(command=["ctest", "--test-dir", bdir, "--output-on-failure", *library.test_args], working=bdir, extra=library.env)
+
+    def clean(
+            self,
+            targets: Sequence[str]
+        ) -> None:
+        """
+        Removes the build output and the stamps of each target in `targets`.
+        """
+        libraries = {library.name: library for library in self.blueprint.libraries}
+        for t in targets:
+            name = t.split("/")[0]
+            if name in libraries:
+                self._clean_library(library=libraries[name])
+            else:
+                raise BlueprintError(f"unknown target '{t}'")
+
+    def _clean_library(
+            self,
+            library: Library
+        ) -> None:
+        """
+        """
+        bdir = self._bdir(library=library)
+        stamping = self.lib_stamps / library.name
+        removed: list[str] = []
+        installed = bdir / "install_manifest.txt"
+        if installed.is_file():
+            for line in installed.read_text().splitlines():
+                Path(line).unlink(missing_ok=True)
+            removed.append("installed files")
+        if bdir.exists():
+            shutil.rmtree(bdir)
+            removed.append("build folder")
+        if stamping.exists():
+            shutil.rmtree(stamping)
+            removed.append("stamps")
+        detail = ", ".join(removed) if removed else "nothing to remove"
+        print(paint(f"[clean] library {library.name} : {detail}", "clean"))
+
+
+def print_env(
+        blueprint: Blueprint
+    ) -> None:
+    """
+    Prints the shell lines for the rc files : the library install prefix paths.
+    """
+    q = shlex.quote
+    lines = []
+    for variable, subdirectory in INSTALLABLE:
+        lines.append(f'export {variable}={q(f"{blueprint.lib_install}{subdirectory}")}"${{{variable}:+:${{{variable}}}}}"')
+    print("\n".join(lines))
+
+
+def print_targets(
+        runner: Runner
+    ) -> None:
+    """
+    Prints each library target with its kind, its folder, and its steps.
+    """
+    blueprint = runner.blueprint
+
+    def relative(
+            path: Path
+        ) -> str:
+        """
+        Returns `path` relative to the blueprint folder if it is inside it.
+        """
+        return str(path.relative_to(blueprint.root)) if path.is_relative_to(blueprint.root) else str(path)
+
+    rows = [("library", library.name, relative(path=library.path), library.skip) for library in blueprint.libraries]
+    if not rows:
+        return
+    name_width = max(len(r[1]) for r in rows)
+    path_width = max(len(r[2]) for r in rows)
+    for kind, name, path, skip in rows:
+        steps = [s for s in runner.order if s.rsplit("/", 1)[0] == name]
+        state = paint(text="skip", style="skip") if skip else ", ".join(s.rsplit("/", 1)[-1] for s in steps)
+        print(f"{kind:8s} {name:{name_width}s}  {path:{path_width}s}  {state}")
+
+
+def print_list(
+        runner: Runner,
+        names: Sequence[str]
+    ) -> None:
+    """
+    Prints the state (ok or stale) and the upstream steps of each step in `names`.
+    """
+    for name in names:
+        step = runner.steps[name]
+        state = paint(text="ok   ", style="ok") if runner.stamped(step=step) else paint(text="stale", style="stale")
+        dependencies = f"  <- {', '.join(step.dependencies)}" if step.dependencies else ""
+        print(f"{state} {name:28s}{dependencies}")
+
+
+def parse_args(
+    ) -> argparse.Namespace:
+    """
+    Returns the command-line options.
+    """
+    ap = argparse.ArgumentParser(prog="workspace", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("targets", nargs="*")
+    ap.add_argument("-f", "--file", default=os.environ.get("BLUEPRINT", os.path.join(os.environ.get("DEV_ROOT", "."), "blueprint.yaml")))
+    ap.add_argument("--all", action="store_true", help="select all targets, for example workspace --clean --all")
+    ap.add_argument("--targets", dest="targets_list", action="store_true", help="print the targets, their kind, folder and steps, then exit")
+    ap.add_argument("--list", action="store_true", help="print the steps and their state, then exit")
+    ap.add_argument("--check", action="store_true", help="validate the blueprint and exit")
+    ap.add_argument("--force", action="store_true", help="run the steps also when their inputs did not change")
+    ap.add_argument("--smoke", action="store_true", help="print which steps run, do not run them")
+    ap.add_argument("--progressive", action="store_true", help="also run the upstream steps of the targets")
+    ap.add_argument("--no-test", action="store_true", help="do not run test steps")
+    ap.add_argument("--clean", action="store_true", help="remove build, install and stamps of the targets")
+    ap.add_argument("--print", action="store_true", help="print shell lines that set up the environment")
+    return ap.parse_args()
+
+
+def run(
+        args: argparse.Namespace
+    ) -> None:
+    """
+    Runs the command that `args` selects.
+    """
+    if args.print:
+        print_env(blueprint=Blueprint(path=Path(args.file), paths_only=True))
+        return
+    blueprint = Blueprint(path=Path(args.file))
+    if args.check:
+        print(paint(text=f"[ok]   {blueprint.file} : {len(blueprint.libraries)} libraries", style="ok"))
+        return
+    runner = Runner(blueprint=blueprint, args=args)
+    if args.targets_list:
+        print_targets(runner=runner)
+        return
+    if args.all and args.targets:
+        raise BlueprintError("--all and target names cannot be used together")
+    if args.clean:
+        if not args.all and not args.targets:
+            raise BlueprintError("--clean needs at least one target, or --all")
+        runner.clean(targets=runner.targets() if args.all else args.targets)
+        return
+    names = runner.select(targets=args.targets, progressive=args.progressive)
+    if args.list:
+        print_list(runner=runner, names=names)
+        return
+    runner.execute(names=names)
+
+
+def main(
+    ) -> int:
+    """
+    Runs the command and returns the exit code : 0 for success, 1 if a command failed, 2 for a blueprint error.
+    """
+    args = parse_args()
+    try:
+        run(args=args)
+    except BlueprintError as e:
+        print(paint(text=f"workspace : {e}", style="error", stream=sys.stderr), file=sys.stderr)
+        return 2
+    except subprocess.CalledProcessError as e:
+        print(paint(text=f"workspace : command failed with exit {e.returncode} : {shlex.join(map(str, e.cmd))}", style="error", stream=sys.stderr), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -20,7 +20,7 @@ as_user() { setpriv --reuid "${U}" --regid "${G}" --init-groups -- "$@"; }
 
 if [ "${1:-}" = "--blueprint" ]; then
     shift
-    as_user pleaides ${PLEAIDES:-} || echo "entrypoint : blueprint failed (the command starts anyway)" >&2
+    as_user workspace ${PLEAIDES:-} || echo "entrypoint : blueprint failed (the command starts anyway)" >&2
 fi
 
 [ "$#" -gt 0 ] || set -- zsh -i

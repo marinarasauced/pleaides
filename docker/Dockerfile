@@ -11,7 +11,6 @@ RUN apt-get update \
         build-essential \
         ca-certificates \
         cmake \
-        curl \
         git \
         locales \
         ninja-build \
@@ -39,10 +38,10 @@ RUN if getent passwd ${UID} > /dev/null; then userdel -r "$(getent passwd ${UID}
 ENV USERNAME=${USERNAME}
 ENV BLUEPRINT=/home/${USERNAME}/blueprint.yaml
 
-RUN printf '%s\n' 'eval "$(pleaides --print-env bash 2>/dev/null)"' >> /etc/bash.bashrc \
+RUN printf '%s\n' 'eval "$(workspace --print-env bash 2>/dev/null)"' >> /etc/bash.bashrc \
  && mkdir -p /etc/zsh \
  && printf '%s\n' \
-        'eval "$(pleaides --print-env zsh 2>/dev/null)"' \
+        'eval "$(workspace --print-env zsh 2>/dev/null)"' \
         "export HISTFILE=/home/${USERNAME}/.cache/shell/.zsh_history HISTSIZE=100000 SAVEHIST=100000" \
         'setopt SHARE_HISTORY HIST_IGNORE_ALL_DUPS' \
         >> /etc/zsh/zshrc
