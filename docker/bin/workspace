@@ -238,8 +238,8 @@ class Blueprint:
         Reads `paths` ; i.e., the library build and install folders.
         """
         _keys(entry=paths, allowed=("library_build", "library_install"), what="paths")
-        self.lib_build = self._path(value=paths.get("library_build", "libraries/build"))
-        self.lib_install = self._path(value=paths.get("library_install", "libraries/install"))
+        self.lib_build = self._path(value=paths.get("library_build", ".libraries/build"))
+        self.lib_install = self._path(value=paths.get("library_install", ".libraries/install"))
 
     def _parse_defaults(
             self,

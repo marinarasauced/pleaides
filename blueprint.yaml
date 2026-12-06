@@ -1,0 +1,20 @@
+
+version: 1
+
+paths:
+  library_build: .libraries/build
+  library_install: .libraries/install
+
+defaults:
+  jobs: 0
+  cmake:
+    generator: Ninja
+    build_type: Release
+    args:
+      - -DCMAKE_CXX_STANDARD=20
+      - -DCMAKE_CXX_STANDARD_REQUIRED=ON
+      - -DCMAKE_CXX_EXTENSIONS=OFF
+
+libraries:
+  - name: fujifilm
+    path: libraries/fujifilm
