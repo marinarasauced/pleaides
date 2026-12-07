@@ -6,11 +6,11 @@ include(GNUInstallDirs)
 set(FUJIFILM_ARCH "${CMAKE_SYSTEM_PROCESSOR}" CACHE STRING "Target SDK architecture (aarch64)")
 
 if(FUJIFILM_ARCH STREQUAL "aarch64" OR FUJIFILM_ARCH STREQUAL "arm64")
-    set(FUJIFILM_LIB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vendor/lib/aarch64")
+    set(FUJIFILM_LIB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vendor/so/aarch64")
 else()
     message(FATAL_ERROR
-        "Unsupported FUJIFILM_ARCH='${FUJIFILM_ARCH}': "
-        "only aarch64 binaries are staged under vendor/lib/.")
+        "Unsupported FUJIFILM_ARCH='${FUJIFILM_ARCH}' : "
+        "only aarch64 binaries are staged under vendor/so/.")
 endif()
 
 add_library(fujifilm INTERFACE)
@@ -25,7 +25,7 @@ target_link_libraries(fujifilm
         ${CMAKE_DL_LIBS}
 )
 
-set(FUJIFILM_VENDOR_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vendor/headers")
+set(FUJIFILM_VENDOR_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vendor/h")
 set(FUJIFILM_HEADER_DEST "${CMAKE_INSTALL_INCLUDEDIR}/fujifilm")
 
 install(FILES
