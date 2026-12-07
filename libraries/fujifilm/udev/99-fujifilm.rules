@@ -1,7 +1,8 @@
-# Allow non-root access to Fujifilm cameras (USB Vendor ID 04cb) over USB/PTP.
-# Install on the Raspberry Pi host:
-#   sudo cp udev/99-fujifilm.rules /etc/udev/rules.d/
-#   sudo udevadm control --reload-rules && sudo udevadm trigger
-# Note: MODE="0666" allows access from inside Docker containers whose UID/GID
-# may not be in the host plugdev group. Use MODE="0660" for stricter host-only access.
+# cd /home/pleaides/Workspace/libraries/fujifilm
+# sudo cp udev/99-fujifilm.rules /etc/udev/rules.d/
+# sudo udevadm control --reload-rules && sudo udevadm trigger
+#
+# MODE="0666" allows root-access to Fujifilm cameras (USB Vendor ID 04cb) over USB/PTP from inside Docker containers whose UID/GID may not be in the host plugdev group.
+# Use MODE="0660" for stricter host-only access.
+
 SUBSYSTEM=="usb", ATTR{idVendor}=="04cb", MODE="0666", GROUP="plugdev"
