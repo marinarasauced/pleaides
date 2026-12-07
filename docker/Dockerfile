@@ -12,6 +12,7 @@ RUN apt-get update \
         ca-certificates \
         cmake \
         git \
+        libusb-1.0-0-dev \
         locales \
         ninja-build \
         pkg-config \
@@ -19,6 +20,7 @@ RUN apt-get update \
         python3-yaml \
         sudo \
         tzdata \
+        usbutils \
         util-linux \
         zsh \
  && sed -i 's/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen \
@@ -38,10 +40,10 @@ RUN if getent passwd ${UID} > /dev/null; then userdel -r "$(getent passwd ${UID}
 ENV USERNAME=${USERNAME}
 ENV BLUEPRINT=/home/${USERNAME}/blueprint.yaml
 
-RUN printf '%s\n' 'eval "$(workspace --print-env bash 2>/dev/null)"' >> /etc/bash.bashrc \
+RUN printf '%s\n' 'eval "$(workspace --print 2>/dev/null)"' >> /etc/bash.bashrc \
  && mkdir -p /etc/zsh \
  && printf '%s\n' \
-        'eval "$(workspace --print-env zsh 2>/dev/null)"' \
+        'eval "$(workspace --print 2>/dev/null)"' \
         "export HISTFILE=/home/${USERNAME}/.cache/shell/.zsh_history HISTSIZE=100000 SAVEHIST=100000" \
         'setopt SHARE_HISTORY HIST_IGNORE_ALL_DUPS' \
         >> /etc/zsh/zshrc
@@ -65,4 +67,4 @@ COPY --chmod=0755 bin/ /usr/local/bin/
 
 WORKDIR /home/${USERNAME}
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
-CMD ["zsh", "-i"]
+CMD ["--blueprint", "zsh", "-i"]

@@ -29,6 +29,9 @@ services:
       - lib-install:/home/${USERNAME}/.libraries/install
       # other
       - cache-shell:/home/${USERNAME}/.cache/shell
+      - /dev/bus/usb:/dev/bus/usb
+    device_cgroup_rules:
+      - 'c 189:* rmw'
 
 volumes:
   # libraries
