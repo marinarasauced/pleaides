@@ -22,6 +22,16 @@
 
 namespace fujifilm {
 
+    namespace impl {
+        
+        /**
+         * @brief Access Point Interface for Fujifilm cameras.
+         */
+        struct API;
+
+    } // namespace impl
+
+
     /**
      * @brief Software Development Kit for Fujifilm cameras.
      */
@@ -62,16 +72,6 @@ namespace fujifilm {
 
         std::shared_ptr<impl::API> api_;
     };
-
-
-    namespace impl {
-        
-        /**
-         * @brief Access Point Interface for Fujifilm cameras.
-         */
-        struct API;
-
-    } // namespace impl
 
 
     /**

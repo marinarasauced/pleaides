@@ -138,7 +138,7 @@ namespace fujifilm::camera {
         long recording_mode
     )
     {
-        std::scoped_lock(camera_.mutex());
+        std::scoped_lock lock(camera_.mutex());
 
         if (camera_.api_->set_media_record(camera_.handle_, recording_mode) != XSDK_COMPLETE) {
             camera_.api_->throw_error(camera_.handle_, "XSDK_SetMediaRecord");
@@ -190,13 +190,13 @@ namespace fujifilm::camera {
         std::scoped_lock lock(camera_.mutex());
 
         auto raw = queue_head(*camera_.api_, camera_.handle_);
-        if (!raw || raw->lPreviewSize <= 0) {
+        if (!raw || raw->lDataSize <= 0) {
             return std::nullopt;
         }
 
         Image image{
-            .info = queue_head_to_image_info(*raw, static_cast<std::size_t>(raw->lPreviewSize), XSDK_IMAGEFORMAT_JPEG),
-            .data = std::vector<std::byte>(static_cast<std::size_t>(raw->lPreviewSize)),
+            .info = queue_head_to_image_info(*raw, static_cast<std::size_t>(raw->lDataSize), raw->lFormat),
+            .data = std::vector<std::byte>(static_cast<std::size_t>(raw->lDataSize)),
         };
         if (camera_.api_->read_image(camera_.handle_, reinterpret_cast<unsigned char*>(image.data.data()), static_cast<unsigned long>(image.data.size())) != XSDK_COMPLETE) {
             camera_.api_->throw_error(camera_.handle_, "XSDK_ReadImage");

@@ -195,4 +195,10 @@ namespace fujifilm {
         focus().set_mode(preset.focus_mode);
     }
 
+
+    _XSDK_SetProp Camera::raw_set_prop_fn() const noexcept { return api_->set_prop; }
+    _XSDK_GetProp Camera::raw_get_prop_fn() const noexcept { return api_->get_prop; }
+    _XSDK_CapProp Camera::raw_cap_prop_fn() const noexcept { return api_->cap_prop; }
+    void Camera::throw_last_error(const char* what) const { api_->throw_error(handle_, what); }
+
 } // namespace fujifilm

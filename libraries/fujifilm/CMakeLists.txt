@@ -13,24 +13,48 @@ else()
         "only aarch64 binaries are staged under vendor/so/.")
 endif()
 
-add_library(fujifilm INTERFACE)
-add_library(fujifilm::fujifilm ALIAS fujifilm)
-
-target_include_directories(fujifilm
-    INTERFACE
-        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
-)
-target_link_libraries(fujifilm
-    INTERFACE
-        ${CMAKE_DL_LIBS}
-)
-
 set(FUJIFILM_VENDOR_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vendor/h")
 set(FUJIFILM_HEADER_DEST "${CMAKE_INSTALL_INCLUDEDIR}/fujifilm")
 
+add_library(fujifilm STATIC
+    src/api.cpp
+    src/image.cpp
+    src/camera.cpp
+    src/camera/capture.cpp
+    src/camera/exposure.cpp
+    src/camera/focus.cpp
+)
+add_library(fujifilm::fujifilm ALIAS fujifilm)
+
+target_compile_features(fujifilm PUBLIC cxx_std_20)
+target_include_directories(fujifilm
+    PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${FUJIFILM_VENDOR_INCLUDE_DIR}
+)
+target_link_libraries(fujifilm
+    PRIVATE
+        ${CMAKE_DL_LIBS}
+)
+
 install(FILES
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/fujifilm/camera.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/fujifilm/error.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/fujifilm/image.hpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/fujifilm/xt5.hpp"
     DESTINATION "${FUJIFILM_HEADER_DEST}"
+)
+
+install(FILES
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/fujifilm/camera/capture.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/fujifilm/camera/exposure.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/fujifilm/camera/focus.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/fujifilm/camera/preset.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/fujifilm/camera/properties.hpp"
+    DESTINATION "${FUJIFILM_HEADER_DEST}/camera"
 )
 
 install(FILES
