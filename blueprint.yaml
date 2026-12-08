@@ -4,6 +4,8 @@ version: 1
 paths:
   library_build: .libraries/build
   library_install: .libraries/install
+  workspace: ros2_ws
+  venvs: ${WORKON_HOME}
 
 defaults:
   jobs: 0
@@ -14,7 +16,17 @@ defaults:
       - -DCMAKE_CXX_STANDARD=20
       - -DCMAKE_CXX_STANDARD_REQUIRED=ON
       - -DCMAKE_CXX_EXTENSIONS=OFF
+      - -DBUILD_SHARED_LIBS=ON
+      - -DCMAKE_CUDA_ARCHITECTURES=${CUDA_ARCHITECTURES}
+  colcon:
+    symlink_install: true
+    args: []
+    cmake_args: []
+
+venvs:
 
 libraries:
   - name: fujifilm
     path: libraries/fujifilm
+
+packages:
