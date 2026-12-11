@@ -321,8 +321,8 @@ class Blueprint:
         Reads `paths` ; i.e., the library build and install folders, the ROS 2 workspace, and the venv home.
         """
         _keys(entry=paths, allowed=("library_build", "library_install", "workspace", "venvs"), what="paths")
-        self.lib_build = self._path(value=paths.get("library_build", ".libraries/build"))
-        self.lib_install = self._path(value=paths.get("library_install", ".libraries/install"))
+        self.lib_build = self._path(value=paths.get("library_build", ".cache/build"))
+        self.lib_install = self._path(value=paths.get("library_install", ".local"))
         self.workspace = self._path(value=paths.get("workspace", "ros2_ws"))
         self.venv_root = self._path(value=paths.get("venvs", os.environ.get("WORKON_HOME", ".virtualenvs")))
 

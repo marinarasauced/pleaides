@@ -33,8 +33,8 @@ services:
       - ${CONTEXT}/libraries:/home/${DEVELOPER}/libraries
       - ${CONTEXT}/ros2_ws:/home/${DEVELOPER}/ros2_ws
       # libraries
-      - lib-build:/home/${DEVELOPER}/.libraries/build
-      - ${LIB_INSTALL:-lib-install}:/home/${DEVELOPER}/.libraries/install
+      - lib-build:/home/${DEVELOPER}/.cache/build
+      - ${LIB_INSTALL:-lib-install}:/home/${DEVELOPER}/.local
       # ros2_ws
       - ros2-build:/home/${DEVELOPER}/ros2_ws/build
       - ${ROS_INSTALL:-ros2-install}:/home/${DEVELOPER}/ros2_ws/install
