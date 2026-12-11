@@ -2,8 +2,8 @@
 version: 1
 
 paths:
-  library_build: .libraries/build
-  library_install: .libraries/install
+  library_build: .cache/build
+  library_install: .local
   workspace: ros2_ws
   venvs: ${WORKON_HOME}
 
@@ -26,7 +26,14 @@ defaults:
 venvs:
 
 libraries:
+
   - name: fujifilm
     path: libraries/fujifilm
+
+  - name: fujicli
+    path: libraries/fujicli
+    depends: [
+      fujifilm
+    ]
 
 packages:
