@@ -1,9 +1,5 @@
 #pragma once
 
-#include "fujifilm/xt5.hpp"
-
-#include <chrono>
-#include <memory>
 #include <stdexcept>
 #include <string>
 

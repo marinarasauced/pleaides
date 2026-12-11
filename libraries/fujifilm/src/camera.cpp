@@ -1,68 +1,24 @@
 
 #include "api.hpp"
 #include "fujifilm/camera.hpp"
+#include "fujifilm/camera/capture.hpp"
+#include "fujifilm/camera/exposure.hpp"
+#include "fujifilm/camera/focus.hpp"
+#include "fujifilm/camera/preset.hpp"
+#include "fujifilm/camera/properties.hpp"
 
-#include <cstring>
-#include <sstream>
+#include <type_traits>
 #include <utility>
 
 
 namespace fujifilm {
 
-    namespace {
-
-        std::string fixed_cstr(
-            const char* s,
-            std::size_t n
-        )
-        {
-            return std::string(s, ::strnlen(s, n));
-        }
-
-    } // namespace
-
-
-    SDK::SDK(const std::string& library_path) : api_(std::make_shared<impl::API>(library_path)) {}
-
-    SDK::~SDK() = default;
-
-
-    long SDK::detect(
-        long interface_type
-    ) const
-    {
-        long count = 0;
-
-        if (api_->detect(interface_type, nullptr, nullptr, &count) != XSDK_COMPLETE) {
-            api_->throw_error(nullptr, "XSDK_Detect");
-        }
-        return count;
-    }
-
-    Camera SDK::open(
-        int index,
-        long interface_type
-    )
-    {
-        const long count = detect(interface_type);
-        if (index < 0 || static_cast<long>(index) >= count) {
-            std::ostringstream oss;
-            oss << "Camera index " << index << " out of range (detected " << count << ")";
-            throw Error(oss.str());
-        }
-        std::string device = "ENUM:" + std::to_string(index);
-        XSDK_HANDLE handle = nullptr;
-        long camera_mode = 0;
-        if (api_->open_ex(device.data(), &handle, &camera_mode, nullptr) != XSDK_COMPLETE || handle == nullptr) {
-            api_->throw_error(nullptr, "XSDK_OpenEx");
-        }
-        return Camera(api_, handle, camera_mode);
-    }
+    static_assert(std::is_same_v<void*, XSDK_HANDLE>);
 
 
     Camera::Camera(
         std::shared_ptr<impl::API> api,
-        XSDK_HANDLE handle,
+        void* handle,
         long camera_mode
     ) :
         api_(std::move(api)),
@@ -72,8 +28,7 @@ namespace fujifilm {
     {
     }
 
-    Camera::~Camera(
-    )
+    void Camera::close() noexcept
     {
         if (handle_ != nullptr && api_) {
             if (camera_bulb_active_) {
@@ -87,9 +42,12 @@ namespace fujifilm {
         }
     }
 
-    Camera::Camera(
-        Camera&& other
-    ) noexcept :
+    Camera::~Camera()
+    {
+        close();
+    }
+
+    Camera::Camera(Camera&& other) noexcept :
         api_(std::move(other.api_)),
         handle_(std::exchange(other.handle_, nullptr)),
         camera_mode_(std::exchange(other.camera_mode_, 0)),
@@ -98,21 +56,10 @@ namespace fujifilm {
     {
     }
 
-    Camera& Camera::operator=(
-        Camera&& other
-    ) noexcept
+    Camera& Camera::operator=(Camera&& other) noexcept
     {
         if (this != &other) {
-            if (handle_ != nullptr && api_) {
-                if (camera_bulb_active_) {
-                    long shot_opt = 0;
-                    long af_status = 0;
-                    api_->release(handle_, XSDK_RELEASE_N_BULBAFAEOFF, &shot_opt, &af_status);
-                    camera_bulb_active_ = false;
-                }
-                api_->close(handle_);
-                handle_ = nullptr;
-            }
+            close();
             api_ = std::move(other.api_);
             handle_ = std::exchange(other.handle_, nullptr);
             camera_mode_ = std::exchange(other.camera_mode_, 0);
@@ -123,8 +70,7 @@ namespace fujifilm {
     }
 
 
-    Camera::Info Camera::info(
-    ) const
+    Camera::Info Camera::info() const
     {
         std::scoped_lock lock(*mutex_);
 
@@ -133,18 +79,16 @@ namespace fujifilm {
             api_->throw_error(handle_, "XSDK_GetDeviceInfo");
         }
         return Info{
-            .vendor = fixed_cstr(raw.strVendor, sizeof(raw.strVendor)),
-            .manufacturer = fixed_cstr(raw.strManufacturer, sizeof(raw.strManufacturer)),
-            .product = fixed_cstr(raw.strProduct, sizeof(raw.strProduct)),
-            .firmware = fixed_cstr(raw.strFirmware, sizeof(raw.strFirmware)),
-            .serial = fixed_cstr(raw.strSerialNo, sizeof(raw.strSerialNo)),
+            .vendor = impl::fixed_cstr(raw.strVendor, sizeof(raw.strVendor)),
+            .manufacturer = impl::fixed_cstr(raw.strManufacturer, sizeof(raw.strManufacturer)),
+            .product = impl::fixed_cstr(raw.strProduct, sizeof(raw.strProduct)),
+            .firmware = impl::fixed_cstr(raw.strFirmware, sizeof(raw.strFirmware)),
+            .serial = impl::fixed_cstr(raw.strSerialNo, sizeof(raw.strSerialNo)),
         };
     }
 
 
-    void Camera::set_priority(
-        long priority_mode
-    )
+    void Camera::set_priority(long priority_mode)
     {
         std::scoped_lock lock(*mutex_);
 
@@ -153,8 +97,7 @@ namespace fujifilm {
         }
     }
 
-    long Camera::priority(
-    ) const
+    long Camera::priority() const
     {
         std::scoped_lock lock(*mutex_);
 
@@ -167,38 +110,92 @@ namespace fujifilm {
     }
 
 
-    void Camera::preset(
-        const camera::Preset& preset
-    )
+    camera::Capture Camera::capture() noexcept { return camera::Capture{*this}; }
+    camera::Exposure Camera::exposure() noexcept { return camera::Exposure{*this}; }
+    camera::Focus Camera::focus() noexcept { return camera::Focus{*this}; }
+    camera::Properties Camera::properties() noexcept { return camera::Properties{*this}; }
+
+
+    void Camera::preset(const camera::Preset& p)
     {
         set_priority(XSDK_PRIORITY_PC);
 
-        if (preset.disable_long_exposure_noise_reduction) {
-            properties().set(XT5_API_CODE_SetLongExposureNR, XT5_API_PARAM_SetLongExposureNR, static_cast<long>(XT5_OFF));
+        if (p.long_exposure_noise_reduction.has_value()) {
+            properties().set(
+                XT5_API_CODE_SetLongExposureNR,
+                XT5_API_PARAM_SetLongExposureNR,
+                static_cast<long>(*p.long_exposure_noise_reduction ? XT5_ON : XT5_OFF)
+            );
         }
 
-        if (preset.disable_in_body_image_stabilization) {
-            properties().set(XT5_API_CODE_SetISMode, XT5_API_PARAM_SetISMode, static_cast<long>(XT5_IS_MODE_OFF));
+        if (p.in_body_image_stabilization.has_value()) {
+            properties().set(
+                XT5_API_CODE_SetISMode,
+                XT5_API_PARAM_SetISMode,
+                static_cast<long>(*p.in_body_image_stabilization ? XT5_IS_MODE_CONTINUOUS : XT5_IS_MODE_OFF)
+            );
         }
 
-        if (preset.disable_auto_power_off) {
-            properties().set(XT5_API_CODE_SetAutoPowerOffSetting, XT5_API_PARAM_SetAutoPowerOffSetting, static_cast<long>(XT5_AUTOPOWEROFF_OFF));
+        if (p.auto_power_off.has_value()) {
+            properties().set(
+                XT5_API_CODE_SetAutoPowerOffSetting,
+                XT5_API_PARAM_SetAutoPowerOffSetting,
+                static_cast<long>(*p.auto_power_off ? XT5_AUTOPOWEROFF_2MIN : XT5_AUTOPOWEROFF_OFF)
+            );
         }
 
-        capture().set_recording_mode(preset.recording_mode);
-        properties().set(XT5_API_CODE_SetImageQuality, XT5_API_PARAM_SetImageQuality, preset.image_quality);
-
-        if (preset.image_compression.has_value()) {
-            properties().set(XT5_API_CODE_SetRAWCompression, XT5_API_PARAM_SetRAWCompression, *preset.image_compression);
+        if (p.recording_mode.has_value()) {
+            capture().set_recording_mode(*p.recording_mode);
         }
 
-        focus().set_mode(preset.focus_mode);
+        if (p.image_quality.has_value()) {
+            capture().set_image_quality(*p.image_quality);
+        }
+
+        if (p.raw_compression.has_value()) {
+            properties().set(XT5_API_CODE_SetRAWCompression, XT5_API_PARAM_SetRAWCompression, *p.raw_compression);
+        }
+
+        if (p.focus_mode.has_value()) {
+            focus().set_mode(*p.focus_mode);
+        }
     }
 
 
-    _XSDK_SetProp Camera::raw_set_prop_fn() const noexcept { return api_->set_prop; }
-    _XSDK_GetProp Camera::raw_get_prop_fn() const noexcept { return api_->get_prop; }
-    _XSDK_CapProp Camera::raw_cap_prop_fn() const noexcept { return api_->cap_prop; }
+    void* Camera::raw_set_prop_fn() const noexcept { return reinterpret_cast<void*>(api_->set_prop); }
+    void* Camera::raw_get_prop_fn() const noexcept { return reinterpret_cast<void*>(api_->get_prop); }
+    void* Camera::raw_cap_prop_fn() const noexcept { return reinterpret_cast<void*>(api_->cap_prop); }
     void Camera::throw_last_error(const char* what) const { api_->throw_error(handle_, what); }
+
+
+    namespace camera {
+
+        Preset Preset::astrophotography() noexcept
+        {
+            return Preset{
+                .long_exposure_noise_reduction = false,
+                .in_body_image_stabilization = false,
+                .auto_power_off = false,
+                .recording_mode = XSDK_MEDIAREC_RAW,
+                .image_quality = XT5_IMAGEQUALITY_RAW,
+                .raw_compression = XT5_RAW_COMPRESSION_LOSSLESS,
+                .focus_mode = XT5_FOCUSMODE_MANUAL,
+            };
+        }
+
+        Preset Preset::alignment() noexcept
+        {
+            return Preset{
+                .long_exposure_noise_reduction = false,
+                .in_body_image_stabilization = false,
+                .auto_power_off = false,
+                .recording_mode = XSDK_MEDIAREC_OFF,
+                .image_quality = XT5_IMAGEQUALITY_FINE,
+                .raw_compression = std::nullopt,
+                .focus_mode = XT5_FOCUSMODE_MANUAL,
+            };
+        }
+
+    } // namespace camera
 
 } // namespace fujifilm

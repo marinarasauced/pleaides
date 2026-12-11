@@ -1,7 +1,5 @@
 #pragma once
 
-#include <utility>
-
 
 namespace fujifilm {
 
@@ -46,6 +44,9 @@ namespace fujifilm {
 
             /** @brief Drives an electronic lens to `position`. */
             void move_to_position(long position);
+
+            /** @brief Queries `range()` and drives an electronic lens to infinity. */
+            void move_to_infinity();
 
         private:
 

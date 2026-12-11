@@ -1,7 +1,5 @@
 #pragma once
 
-#include <utility>
-
 
 namespace fujifilm {
 
@@ -17,6 +15,15 @@ namespace fujifilm {
         {
         public:
 
+            /**
+             * @brief Shutter speed reading returned by `Exposure::shutter_speed()`.
+             */
+            struct ShutterSpeed {
+                long value{0};
+                bool bulb{false};
+            };
+
+
             void set_ae_mode(long ae_mode);
             [[nodiscard]] long ae_mode() const;
 
@@ -28,7 +35,7 @@ namespace fujifilm {
 
             void set_shutter_speed(long shutter_speed);
             void set_bulb_mode();
-            [[nodiscard]] std::pair<long, bool> shutter_speed() const;
+            [[nodiscard]] ShutterSpeed shutter_speed() const;
 
         private:
 

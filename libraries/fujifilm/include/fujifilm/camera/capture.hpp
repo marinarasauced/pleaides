@@ -1,7 +1,6 @@
 #pragma once
 
 #include "fujifilm/image.hpp"
-#include "fujifilm/xt5.hpp"
 
 #include <chrono>
 #include <optional>
@@ -22,32 +21,47 @@ namespace fujifilm {
         public:
 
             /**
-             * @brief Triggers a single shutter release.
+             * @brief Triggers a single shutter release with default release flags (`XSDK_RELEASE_SHOOT_AFAEOFF`).
              * 
              * @details
              * The shutter release is non-blocking.
              * Poll the buffer with `wait_for_image()` or `read_image()` for completion of the capture.
-             * 
-             * @param release_mode Release flags.
              */
-            void shoot(long release_mode = XSDK_RELEASE_SHOOT_AFAEOFF);
+            void shoot();
+
+            /**
+             * @brief Triggers a single shutter release.
+             * 
+             * @param release_mode Raw SDK release flags.
+             */
+            void shoot(long release_mode);
+
+            /**
+             * @brief Opens the shutter for a bulb exposure with default flags (`XSDK_RELEASE_BULB_ON`).
+             * 
+             * @details
+             * Requires `Exposure::set_bulb_mode()` before calling.
+             */
+            void bulb_start();
 
             /**
              * @brief Opens the shutter for a bulb exposure.
              * 
-             * @details
-             * Requires `Exposure::set_bulb_mode()` before calling.
-             * 
-             * @param release_mode Bulb-start flags.
+             * @param release_mode Raw SDK bulb-start flags.
              */
-            void bulb_start(long release_mode = XSDK_RELEASE_BULB_ON);
+            void bulb_start(long release_mode);
+
+            /**
+             * @brief Closes the shutter for a bulb exposure with default flags (`XSDK_RELEASE_N_BULBAFAEOFF`).
+             */
+            void bulb_stop();
 
             /**
              * @brief Closes the shutter for a bulb exposure.
              * 
-             * @param release_mode Bulb-stop flags.
+             * @param release_mode Raw SDK bulb-stop flags.
              */
-            void bulb_stop(long release_mode = XSDK_RELEASE_N_BULBAFAEOFF);
+            void bulb_stop(long release_mode);
 
             /**
              * @brief Executes a timed bulb exposure of `duration`.
@@ -59,6 +73,9 @@ namespace fujifilm {
 
             void set_recording_mode(long recording_mode);
             [[nodiscard]] long recording_mode() const;
+
+            void set_image_quality(long image_quality);
+            [[nodiscard]] long image_quality() const;
 
 
             /**
@@ -78,12 +95,28 @@ namespace fujifilm {
             [[nodiscard]] std::optional<Image> read_image();
 
             /**
+             * @brief Polls `read_preview()` until a preview arrives or `timeout` elapses.
+             * 
+             * @param timeout Maximum wait duration before throwing `Error`.
+             * @param poll_interval Sleep duration between polls.
+             * @param discard Pops the image from the buffer after reading the preview.
+             */
+            [[nodiscard]] Image wait_for_preview(
+                std::chrono::milliseconds timeout,
+                std::chrono::milliseconds poll_interval = std::chrono::milliseconds{100},
+                bool discard = true
+            );
+
+            /**
              * @brief Polls `read_image()` until an image arrives or `timeout` elapses.
              * 
              * @param timeout Maximum wait duration before throwing `Error`.
              * @param poll_interval Sleep duration between polls.
              */
-            [[nodiscard]] Image wait_for_image(std::chrono::milliseconds timeout, std::chrono::milliseconds poll_interval = std::chrono::milliseconds{100});
+            [[nodiscard]] Image wait_for_image(
+                std::chrono::milliseconds timeout,
+                std::chrono::milliseconds poll_interval = std::chrono::milliseconds{100}
+            );
 
             /**
              * @brief Drops the image at the head of the queue without touching the camera's sd card.

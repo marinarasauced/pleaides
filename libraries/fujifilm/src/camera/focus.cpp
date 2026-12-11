@@ -1,19 +1,17 @@
 
-#include "api.hpp"
-#include "fujifilm/camera.hpp"
+#include "fujifilm/camera/focus.hpp"
+#include "fujifilm/camera/properties.hpp"
+#include "fujifilm/error.hpp"
 
 
 namespace fujifilm::camera {
 
-    void Focus::set_mode(
-        long mode
-    )
+    void Focus::set_mode(long mode)
     {
         camera_.properties().set(XT5_API_CODE_SetFocusMode, XT5_API_PARAM_SetFocusMode, mode);
     }
 
-    long Focus::mode(
-    ) const
+    long Focus::mode() const
     {
         long mode = 0;
         camera_.properties().get(XT5_API_CODE_GetFocusMode, XT5_API_PARAM_GetFocusMode, &mode);
@@ -21,8 +19,7 @@ namespace fujifilm::camera {
     }
 
 
-    Focus::Range Focus::range(
-    ) const
+    Focus::Range Focus::range() const
     {
         XT5_FOCUS_POS_CAP cap{};
         cap.lSizeFocusPosCap = sizeof(cap);
@@ -39,19 +36,25 @@ namespace fujifilm::camera {
         };
     }
 
-    long Focus::position(
-    ) const
+    long Focus::position() const
     {
         long position = 0;
         camera_.properties().get(XT5_API_CODE_GetFocusPos, XT5_API_PARAM_GetFocusPos, &position);
         return position;
     }
 
-    void Focus::move_to_position(
-        long position
-    )
+    void Focus::move_to_position(long position)
     {
         camera_.properties().set(XT5_API_CODE_SetFocusPos, XT5_API_PARAM_SetFocusPos, position);
+    }
+
+    void Focus::move_to_infinity()
+    {
+        const auto r = range();
+        if (!r.valid()) {
+            throw Error("lens does not report a valid focus range");
+        }
+        move_to_position(r.infinity);
     }
 
 } // namespace fujifilm::camera

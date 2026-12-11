@@ -1,9 +1,11 @@
+
 #include "api.hpp"
 
-#include "fujifilm/camera.hpp"
+#include "fujifilm/error.hpp"
 
 #include <dlfcn.h>
 
+#include <cstring>
 #include <iomanip>
 #include <sstream>
 
@@ -30,6 +32,12 @@ namespace fujifilm::impl {
         }
 
     } // namespace
+
+
+    std::string fixed_cstr(const char* s, std::size_t n)
+    {
+        return std::string(s, ::strnlen(s, n));
+    }
 
 
     std::string format_error(const char* what, long api_code, long error_code)

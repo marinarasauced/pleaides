@@ -18,6 +18,7 @@ set(FUJIFILM_HEADER_DEST "${CMAKE_INSTALL_INCLUDEDIR}/fujifilm")
 
 add_library(fujifilm STATIC
     src/api.cpp
+    src/sdk.cpp
     src/image.cpp
     src/camera.cpp
     src/camera/capture.cpp
@@ -26,6 +27,9 @@ add_library(fujifilm STATIC
 )
 add_library(fujifilm::fujifilm ALIAS fujifilm)
 
+set_target_properties(fujifilm PROPERTIES
+    POSITION_INDEPENDENT_CODE ON
+)
 target_compile_features(fujifilm PUBLIC cxx_std_20)
 target_include_directories(fujifilm
     PUBLIC
@@ -43,7 +47,9 @@ target_link_libraries(fujifilm
 install(FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/include/fujifilm/camera.hpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/fujifilm/error.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/fujifilm/fujifilm.hpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/fujifilm/image.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/fujifilm/sdk.hpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/fujifilm/xt5.hpp"
     DESTINATION "${FUJIFILM_HEADER_DEST}"
 )
@@ -77,6 +83,7 @@ install(PROGRAMS
 
 set(FUJIFILM_DATADIR "${CMAKE_INSTALL_DATADIR}/fujifilm")
 
+# XSDK looks for XSDK.DAT alongside the executable at runtime; install into both DATADIR and BINDIR.
 install(FILES "${FUJIFILM_LIB_DIR}/XSDK.DAT"
     DESTINATION "${FUJIFILM_DATADIR}"
 )

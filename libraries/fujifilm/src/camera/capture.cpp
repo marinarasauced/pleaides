@@ -1,26 +1,13 @@
 
 #include "api.hpp"
-#include "fujifilm/camera.hpp"
+#include "fujifilm/camera/capture.hpp"
+#include "fujifilm/camera/properties.hpp"
+#include "fujifilm/error.hpp"
 
-#include <cstring>
 #include <thread>
 
 
 namespace fujifilm::camera {
-
-    void Capture::shoot(
-        long release_mode
-    )
-    {
-        std::scoped_lock lock(camera_.mutex());
-
-        long shot_opt = 0;
-        long af_status = 0;
-
-        if (camera_.api_->release(camera_.handle_, release_mode, &shot_opt, &af_status) != XSDK_COMPLETE) {
-            camera_.api_->throw_error(camera_.handle_, "XSDK_Release(shoot)");
-        }
-    }
 
     namespace {
 
@@ -28,8 +15,7 @@ namespace fujifilm::camera {
             Capture* capture{nullptr};
             bool active{true};
 
-            ~BulbGuard(
-            )
+            ~BulbGuard()
             {
                 if (active && capture != nullptr) {
                     try { capture->bulb_stop(); } catch (...) {}
@@ -38,61 +24,6 @@ namespace fujifilm::camera {
 
             void dismiss() noexcept { active = false; }
         };
-    }
-
-    void Capture::bulb_start(
-        long release_mode
-    )
-    {
-        std::scoped_lock lock(camera_.mutex());
-
-        long shot_opt = 0;
-        long af_status = 0;
-
-        if (camera_.api_->release(camera_.handle_, release_mode, &shot_opt, &af_status) != XSDK_COMPLETE) {
-            camera_.api_->throw_error(camera_.handle_, "XSDK_Release(bulb_start)");
-        }
-        camera_.camera_bulb_active_ = true;
-    }
-
-    void Capture::bulb_stop(
-        long release_mode
-    )
-    {
-        std::scoped_lock lock(camera_.mutex());
-
-        long shot_opt = 0;
-        long af_status = 0;
-
-        if (camera_.api_->release(camera_.handle_, release_mode, &shot_opt, &af_status) != XSDK_COMPLETE) {
-            camera_.api_->throw_error(camera_.handle_, "XSDK_Release(bulb_stop)");
-        }
-        camera_.camera_bulb_active_ = false;
-    }
-
-    void Capture::expose(
-        std::chrono::milliseconds duration
-    )
-    {
-        bulb_start();
-        BulbGuard guard{this, true};
-        if (duration > std::chrono::milliseconds::zero()) {
-            std::this_thread::sleep_for(duration);
-        }
-        guard.dismiss();
-        bulb_stop();
-    }
-
-
-    namespace {
-
-        std::string fixed_cstr(
-            const char* s,
-            std::size_t n
-        )
-        {
-            return std::string(s, ::strnlen(s, n));
-        }
 
         std::optional<XSDK_ImageInformation> queue_head(
             const impl::API& api,
@@ -123,7 +54,7 @@ namespace fujifilm::camera {
         )
         {
             return Image::Info{
-                .filename = fixed_cstr(raw.strInternalName, sizeof(raw.strInternalName)),
+                .filename = impl::fixed_cstr(raw.strInternalName, sizeof(raw.strInternalName)),
                 .format = format_override,
                 .data_size = data_size,
                 .preview_size = raw.lPreviewSize > 0 ? static_cast<std::size_t>(raw.lPreviewSize) : 0,
@@ -132,11 +63,104 @@ namespace fujifilm::camera {
                 .bit = raw.lImageBitDepth,
             };
         }
+
+        template <typename ReadFn>
+        Image poll_buffer(
+            std::chrono::milliseconds timeout,
+            std::chrono::milliseconds poll_interval,
+            const char* timeout_message,
+            ReadFn&& read_fn
+        )
+        {
+            const auto deadline = std::chrono::steady_clock::now() + timeout;
+            while (true) {
+                try {
+                    if (auto image = read_fn()) {
+                        return std::move(*image);
+                    }
+                } catch (const Error& e) {
+                    if (e.error_code() != XSDK_ERRCODE_BUSY) {
+                        throw;
+                    }
+                }
+                const auto now = std::chrono::steady_clock::now();
+                if (now >= deadline) {
+                    throw Error(timeout_message);
+                }
+                const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now);
+                std::this_thread::sleep_for(poll_interval < remaining ? poll_interval : remaining);
+            }
+        }
+
+    } // namespace
+
+
+    void Capture::shoot()
+    {
+        shoot(XSDK_RELEASE_SHOOT_AFAEOFF);
     }
 
-    void Capture::set_recording_mode(
-        long recording_mode
-    )
+    void Capture::shoot(long release_mode)
+    {
+        std::scoped_lock lock(camera_.mutex());
+
+        long shot_opt = 0;
+        long af_status = 0;
+
+        if (camera_.api_->release(camera_.handle_, release_mode, &shot_opt, &af_status) != XSDK_COMPLETE) {
+            camera_.api_->throw_error(camera_.handle_, "XSDK_Release(shoot)");
+        }
+    }
+
+    void Capture::bulb_start()
+    {
+        bulb_start(XSDK_RELEASE_BULB_ON);
+    }
+
+    void Capture::bulb_start(long release_mode)
+    {
+        std::scoped_lock lock(camera_.mutex());
+
+        long shot_opt = 0;
+        long af_status = 0;
+
+        if (camera_.api_->release(camera_.handle_, release_mode, &shot_opt, &af_status) != XSDK_COMPLETE) {
+            camera_.api_->throw_error(camera_.handle_, "XSDK_Release(bulb_start)");
+        }
+        camera_.camera_bulb_active_ = true;
+    }
+
+    void Capture::bulb_stop()
+    {
+        bulb_stop(XSDK_RELEASE_N_BULBAFAEOFF);
+    }
+
+    void Capture::bulb_stop(long release_mode)
+    {
+        std::scoped_lock lock(camera_.mutex());
+
+        long shot_opt = 0;
+        long af_status = 0;
+
+        if (camera_.api_->release(camera_.handle_, release_mode, &shot_opt, &af_status) != XSDK_COMPLETE) {
+            camera_.api_->throw_error(camera_.handle_, "XSDK_Release(bulb_stop)");
+        }
+        camera_.camera_bulb_active_ = false;
+    }
+
+    void Capture::expose(std::chrono::milliseconds duration)
+    {
+        bulb_start();
+        BulbGuard guard{this, true};
+        if (duration > std::chrono::milliseconds::zero()) {
+            std::this_thread::sleep_for(duration);
+        }
+        guard.dismiss();
+        bulb_stop();
+    }
+
+
+    void Capture::set_recording_mode(long recording_mode)
     {
         std::scoped_lock lock(camera_.mutex());
 
@@ -145,8 +169,7 @@ namespace fujifilm::camera {
         }
     }
 
-    long Capture::recording_mode(
-    ) const
+    long Capture::recording_mode() const
     {
         std::scoped_lock lock(camera_.mutex());
 
@@ -158,9 +181,20 @@ namespace fujifilm::camera {
         return mode;
     }
 
-    std::optional<Image> Capture::read_preview(
-        bool discard
-    )
+    void Capture::set_image_quality(long image_quality)
+    {
+        camera_.properties().set(XT5_API_CODE_SetImageQuality, XT5_API_PARAM_SetImageQuality, image_quality);
+    }
+
+    long Capture::image_quality() const
+    {
+        long quality = 0;
+        camera_.properties().get(XT5_API_CODE_GetImageQuality, XT5_API_PARAM_GetImageQuality, &quality);
+        return quality;
+    }
+
+
+    std::optional<Image> Capture::read_preview(bool discard)
     {
         std::scoped_lock lock(camera_.mutex());
 
@@ -184,8 +218,7 @@ namespace fujifilm::camera {
         return image;
     }
 
-    std::optional<Image> Capture::read_image(
-    )
+    std::optional<Image> Capture::read_image()
     {
         std::scoped_lock lock(camera_.mutex());
 
@@ -204,33 +237,28 @@ namespace fujifilm::camera {
         return image;
     }
 
+    Image Capture::wait_for_preview(
+        std::chrono::milliseconds timeout,
+        std::chrono::milliseconds poll_interval,
+        bool discard
+    )
+    {
+        return poll_buffer(timeout, poll_interval, "timed out waiting for preview in camera buffer", [&] {
+            return read_preview(discard);
+        });
+    }
+
     Image Capture::wait_for_image(
         std::chrono::milliseconds timeout,
         std::chrono::milliseconds poll_interval
     )
     {
-        const auto deadline = std::chrono::steady_clock::now() + timeout;
-        while (true) {
-            try {
-                if (auto image = read_image()) {
-                    return std::move(*image);
-                }
-            } catch (const Error& e) {
-                if (e.error_code() != XSDK_ERRCODE_BUSY) {
-                    throw;
-                }
-            }
-            const auto now = std::chrono::steady_clock::now();
-            if (now >= deadline) {
-                throw Error("timed out waiting for image in camera buffer");
-            }
-            const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now);
-            std::this_thread::sleep_for(poll_interval < remaining ? poll_interval : remaining);
-        }
+        return poll_buffer(timeout, poll_interval, "timed out waiting for image in camera buffer", [&] {
+            return read_image();
+        });
     }
 
-    void Capture::discard(
-    )
+    void Capture::discard()
     {
         std::scoped_lock lock(camera_.mutex());
 

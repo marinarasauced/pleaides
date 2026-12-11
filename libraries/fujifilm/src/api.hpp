@@ -2,11 +2,13 @@
 
 #include "fujifilm/xt5.hpp"
 
+#include <cstddef>
 #include <string>
 
 
 namespace fujifilm::impl {
 
+    std::string fixed_cstr(const char* s, std::size_t n);
     std::string format_error(const char* what, long api_code, long error_code);
 
     struct API {

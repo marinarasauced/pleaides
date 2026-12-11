@@ -14,6 +14,9 @@ namespace fujifilm {
      */
     struct Image {
 
+        static constexpr long FORMAT_NONE = 5;
+
+
         /**
          * @brief Image metadata describing the image at the head of the camera queue.
          * 
@@ -22,7 +25,7 @@ namespace fujifilm {
          */
         struct Info {
             std::string filename;
-            long format{XSDK_IMAGEFORMAT_NONE};
+            long format{FORMAT_NONE};
             std::size_t data_size{0};
             std::size_t preview_size{0};
             long width{0};
