@@ -12,7 +12,12 @@ namespace fujicli {
     inline constexpr std::string_view PROGRAM = "fuji";
     inline constexpr std::size_t COLUMN = 24;
 
-    enum class Style { run, ok, note, error };
+    enum class Style {
+        run, ok, note, error,
+        heading, program,
+        action, long_option, short_option, label,
+        usage_action, usage_long_option, usage_short_option, usage_label,
+    };
 
 
     /** @brief Returns `text` in the ANSI color of `style`, or plain `text` if `fd` has no color. */

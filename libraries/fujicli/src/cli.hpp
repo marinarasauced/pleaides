@@ -31,16 +31,6 @@ namespace fujicli {
 
 
     /**
-     * @brief Global options passed to `fujifilm::SDK` and `fujifilm::SDK::open()`.
-     */
-    struct Options {
-        std::string library_path{"XAPI.so"};
-        int index{0};
-        fujifilm::Interface interface_type{fujifilm::Interface::usb};
-    };
-
-
-    /**
      * @brief Command-line arguments that have not been consumed yet.
      */
     struct Args {
@@ -104,7 +94,8 @@ namespace fujicli {
         std::string_view args{};
         std::string_view options{};
         bool accepts_settings{false};
-        void (*run)(const Options&, Args&){nullptr};
+        bool bulb{false};
+        void (*run)(Args&){nullptr};
     };
 
 
@@ -168,6 +159,9 @@ namespace fujicli {
     /** @brief Prints the attributes of `group` under `prefix`. */
     void print_group(std::string_view prefix, const Group& group, fujifilm::Camera& camera);
 
+    /** @brief Runs `fn` and runs it again while the camera is busy (`XSDK_ERRCODE_BUSY`), for at most `timeout`. */
+    void retry_busy(const std::function<void()>& fn, ms timeout = ms{5000});
+
     /** @brief Applies `value` to `camera` and prints `[ok]   label : display`. */
     void apply_setting(std::string_view label, const Value& value, fujifilm::Camera& camera);
 
@@ -175,9 +169,15 @@ namespace fujicli {
     void print_usage(std::ostream& os, std::span<const Entry> table);
 
     /** @brief Dispatches `args` against `table`. */
-    void dispatch(const Options& options, Args& args, std::string_view path, std::span<const Entry> table);
+    void dispatch(Args& args, std::string_view path, std::span<const Entry> table);
 
-    /** @brief Opens a camera session using `options`. */
-    fujifilm::Camera open_camera(const Options& options);
+    /** @brief Lock file that lets one `fuji` process use the camera at a time. */
+    inline constexpr const char* LOCK_PATH = "/tmp/fuji.lock";
+
+    /** @brief Takes the camera lock for the life of the process ; waits if another `fuji` holds it. */
+    void lock_camera();
+
+    /** @brief Takes the camera lock and opens a session to the first USB camera. */
+    fujifilm::Camera open_camera();
 
 } // namespace fujicli

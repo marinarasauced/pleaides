@@ -16,6 +16,8 @@ while read -r target; do
     done
 done < <(findmnt -rn -o TARGET)
 
+[ -d "/home/${USERNAME}/.cache/shell" ] && chown -R "${U}:${G}" "/home/${USERNAME}/.cache/shell"
+
 shopt -s nullglob
 for gid in $(stat -c %g /dev/dri/card* /dev/dri/renderD* 2>/dev/null | sort -u); do
     name=$(getent group "${gid}" | cut -d: -f1 || true)

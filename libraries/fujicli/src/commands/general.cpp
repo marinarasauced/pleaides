@@ -15,34 +15,34 @@ namespace fujicli {
         }
     }
 
-    void run_detect(const Options& options, Args& args)
+    void run_detect(Args& args)
     {
         args.finish();
-        const long count = fujifilm::SDK(options.library_path).detect(options.interface_type);
+        lock_camera();
+        const long count = fujifilm::SDK().detect();
         say(Style::ok, "[ok]   detect : " + std::to_string(count) + " camera(s)");
     }
 
-    void run_info(const Options& options, Args& args)
+    void run_info(Args& args)
     {
         args.finish();
-        auto camera = open_camera(options);
+        auto camera = open_camera();
         print_all_groups(camera);
     }
 
-    void run_smoke(const Options& options, Args& args)
+    void run_smoke(Args& args)
     {
         args.finish();
-        fujifilm::SDK sdk(options.library_path);
+        lock_camera();
+        fujifilm::SDK sdk;
         say(Style::run, "[run]  detect");
-        const long count = sdk.detect(options.interface_type);
-        if (count <= options.index) {
-            throw std::runtime_error(
-                "detect : " + std::to_string(count) + " camera(s), no camera at index " + std::to_string(options.index)
-            );
+        const long count = sdk.detect();
+        if (count < 1) {
+            throw std::runtime_error("detect : no camera found");
         }
         say(Style::ok, "[ok]   detect : " + std::to_string(count) + " camera(s)");
         say(Style::run, "[run]  info");
-        auto camera = sdk.open(options.index, options.interface_type);
+        auto camera = sdk.open();
         print_all_groups(camera);
         say(Style::run, "[run]  camera preset alignment");
         camera.preset(fujifilm::camera::Preset::alignment());

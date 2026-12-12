@@ -32,9 +32,13 @@ namespace fujifilm {
     {
         if (handle_ != nullptr && api_) {
             if (camera_bulb_active_) {
-                long shot_opt = 0;
-                long af_status = 0;
-                api_->release(handle_, XSDK_RELEASE_N_BULBAFAEOFF, &shot_opt, &af_status);
+                for (const long release_mode : {XSDK_RELEASE_N_BULBS1OFF, XSDK_RELEASE_N_BULBOFF}) {
+                    long shot_opt = 0;
+                    long af_status = 0;
+                    if (api_->release(handle_, release_mode, &shot_opt, &af_status) == XSDK_COMPLETE) {
+                        break;
+                    }
+                }
                 camera_bulb_active_ = false;
             }
             api_->close(handle_);

@@ -21,7 +21,7 @@ namespace fujifilm {
         public:
 
             /**
-             * @brief Triggers a single shutter release with default release flags (`XSDK_RELEASE_SHOOT_AFAEOFF`).
+             * @brief Triggers a single shutter release with default release flags (`XSDK_RELEASE_SHOOT_S1OFF` : S1 on, S2 on, S1 off).
              * 
              * @details
              * The shutter release is non-blocking.
@@ -52,7 +52,7 @@ namespace fujifilm {
             void bulb_start(long release_mode);
 
             /**
-             * @brief Closes the shutter for a bulb exposure with default flags (`XSDK_RELEASE_N_BULBAFAEOFF`).
+             * @brief Closes the shutter for a bulb exposure with `XSDK_RELEASE_N_BULBS1OFF`, or `XSDK_RELEASE_N_BULBOFF` if the camera does not support it.
              */
             void bulb_stop();
 

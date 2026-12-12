@@ -30,6 +30,15 @@ RUN apt-get update \
  && locale-gen \
  && rm -rf /var/lib/apt/lists/*
 
+COPY apt.txt /tmp/apt.txt
+RUN pkgs=$(grep -vE '^\s*(#|$)' /tmp/apt.txt || true) \
+ && if [ -n "${pkgs}" ]; then \
+        apt-get update \
+     && apt-get install -y --no-install-recommends ${pkgs} \
+     && rm -rf /var/lib/apt/lists/*; \
+    fi \
+ && rm -f /tmp/apt.txt
+
 ARG VIRTUALENV_VERSION=21.3.0
 ARG VIRTUALENVWRAPPER_VERSION=6.1.1
 
@@ -114,7 +123,7 @@ RUN printf '%s\n' "eval \"\$(${COMMAND} print 2>/dev/null)\"" >> /etc/bash.bashr
  && mkdir -p /etc/zsh \
  && printf '%s\n' \
         "eval \"\$(${COMMAND} print 2>/dev/null)\"" \
-        "export HISTFILE=/home/${USERNAME}/.cache/shell/.zsh_history HISTSIZE=100000 SAVEHIST=100000" \
+        "[ \"\$(id -u)\" = 0 ] || export HISTFILE=/home/${USERNAME}/.cache/shell/.zsh_history HISTSIZE=100000 SAVEHIST=100000" \
         'setopt SHARE_HISTORY HIST_IGNORE_ALL_DUPS' \
         >> /etc/zsh/zshrc
 

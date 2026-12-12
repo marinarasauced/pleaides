@@ -2,6 +2,7 @@
 
 #include <unistd.h>
 
+#include <cstdio>
 #include <cstdlib>
 #include <iostream>
 #include <sstream>
@@ -18,6 +19,16 @@ namespace fujicli {
                 case Style::ok:    return "32";
                 case Style::note:  return "36";
                 case Style::error: return "1;31";
+                case Style::heading:      return "1;34";
+                case Style::program:      return "1;35";
+                case Style::action:       return "1;32";
+                case Style::long_option:  return "1;36";
+                case Style::short_option: return "1;32";
+                case Style::label:        return "1;33";
+                case Style::usage_action:       return "32";
+                case Style::usage_long_option:  return "36";
+                case Style::usage_short_option: return "32";
+                case Style::usage_label:        return "33";
             }
             return "0";
         }
@@ -70,16 +81,38 @@ namespace fujicli {
         std::cout << pad(label, COLUMN) << ": " << value << '\n';
     }
 
+    namespace {
+
+        std::string bytes(std::size_t n)
+        {
+            char buf[48];
+            if (n >= 1000000) {
+                std::snprintf(buf, sizeof buf, "%.1f MB (%zu)", static_cast<double>(n) / 1e6, n);
+            } else if (n >= 1000) {
+                std::snprintf(buf, sizeof buf, "%.1f kB (%zu)", static_cast<double>(n) / 1e3, n);
+            } else {
+                std::snprintf(buf, sizeof buf, "%zu B", n);
+            }
+            return buf;
+        }
+
+    } // namespace
+
     void print_image(const fujifilm::Image& image)
     {
         print("image.filename", image.info.filename);
-        print("image.format", hex(image.info.format));
+        const long base = image.info.format & 0x00FF;
+        const char* format = base == 1 ? "raw" : base == 7 ? "jpeg" : base == 0x12 ? "heif" : base == 4 ? "live" : "unknown";
+        print("image.format", std::string(format) + " (" + hex(image.info.format) + ")");
         print("image.extension", image.extension());
-        print("image.data_size", std::to_string(image.info.data_size));
-        print("image.preview_size", std::to_string(image.info.preview_size));
-        print("image.width", std::to_string(image.info.width));
-        print("image.height", std::to_string(image.info.height));
-        print("image.bit", std::to_string(image.info.bit));
+        print("image.data_size", bytes(image.info.data_size));
+        print("image.preview_size", bytes(image.info.preview_size));
+        if (image.info.width > 0 && image.info.height > 0) {
+            print("image.size", std::to_string(image.info.width) + " x " + std::to_string(image.info.height));
+        }
+        if (image.info.bit > 0) {
+            print("image.bit", std::to_string(image.info.bit));
+        }
     }
 
 } // namespace fujicli

@@ -29,6 +29,12 @@ namespace fujicli {
     /** @brief Returns the `focus` group child entries. */
     std::span<const Entry> focus_commands();
 
+    /** @brief Returns an SDK shutter speed value as text, e.g. `1/125 s (7812)`. */
+    std::string shutter_text(long value);
+
+    /** @brief Returns the seconds of an SDK shutter speed value. */
+    double shutter_seconds(long value);
+
     /** @brief Returns settable attributes in explicit hardware application order. */
     std::span<const Setting> ordered_settings();
 
@@ -40,10 +46,10 @@ namespace fujicli {
     void print_all_groups(fujifilm::Camera& camera);
 
 
-    void run_detect(const Options& options, Args& args);
-    void run_info(const Options& options, Args& args);
-    void run_smoke(const Options& options, Args& args);
-    void run_shoot(const Options& options, Args& args);
-    void run_expose(const Options& options, Args& args);
+    void run_detect(Args& args);
+    void run_info(Args& args);
+    void run_smoke(Args& args);
+    void run_shoot(Args& args);
+    void run_expose(Args& args);
 
 } // namespace fujicli

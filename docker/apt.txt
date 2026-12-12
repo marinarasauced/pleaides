@@ -1,1 +1,3 @@
 # Extra apt packages for the image, one or more per line.
+file
+libimage-exiftool-perl

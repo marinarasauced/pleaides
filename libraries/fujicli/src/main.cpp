@@ -3,53 +3,22 @@
 #include "commands.hpp"
 
 #include <iostream>
-#include <optional>
 
 
 namespace fujicli {
 
     namespace {
 
-        /**
-         * @brief Reads the global options from `args`.
-         * 
-         * @return Global options, or `std::nullopt` if usage was printed.
-         */
-        std::optional<Options> parse_options(Args& args)
-        {
-            Options options;
-            while (!args.empty() && args.peek().starts_with('-')) {
-                const auto arg = args.next("option");
-                if (arg == "-h" || arg == "--help") {
-                    print_usage(std::cout, top_commands());
-                    return std::nullopt;
-                } else if (arg == "--index") {
-                    const long index = parse_long(args.next("value for --index"), "--index");
-                    if (index < 0) {
-                        throw UsageError("--index : expected a value >= 0");
-                    }
-                    options.index = static_cast<int>(index);
-                } else if (arg == "--wifi") {
-                    options.interface_type = fujifilm::Interface::wifi_local;
-                } else if (arg == "--lib") {
-                    options.library_path = std::string(args.next("value for --lib"));
-                } else {
-                    throw UsageError("unknown option '" + std::string(arg) + "'");
-                }
-            }
-            return options;
-        }
-
         void run(Args& args)
         {
-            const auto options = parse_options(args);
-            if (!options) {
+            if (args.empty() || args.peek() == "-h" || args.peek() == "--help") {
+                print_usage(std::cout, top_commands());
                 return;
             }
-            if (args.empty()) {
-                throw UsageError("missing command (see " + std::string(PROGRAM) + " -h)");
+            if (args.peek().starts_with('-')) {
+                throw UsageError("unknown option '" + std::string(args.peek()) + "' (see " + std::string(PROGRAM) + " -h)");
             }
-            dispatch(*options, args, "", top_commands());
+            dispatch(args, "", top_commands());
         }
 
     } // namespace
@@ -77,10 +46,11 @@ namespace fujicli {
             }},
             {Action{
                 .name = "expose",
-                .summary = "apply settings, expose for S seconds, and read the image (sets bulb if necessary)",
-                .args = "S",
+                .summary = "apply settings, expose for the given seconds, and read the image (sets bulb if necessary)",
+                .args = "seconds",
                 .options = CAPTURE_READ_OPTIONS,
                 .accepts_settings = true,
+                .bulb = true,
                 .run = run_expose,
             }},
             {Group{

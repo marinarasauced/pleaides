@@ -97,7 +97,7 @@ namespace fujifilm::camera {
 
     void Capture::shoot()
     {
-        shoot(XSDK_RELEASE_SHOOT_AFAEOFF);
+        shoot(XSDK_RELEASE_SHOOT_S1OFF);
     }
 
     void Capture::shoot(long release_mode)
@@ -132,7 +132,23 @@ namespace fujifilm::camera {
 
     void Capture::bulb_stop()
     {
-        bulb_stop(XSDK_RELEASE_N_BULBAFAEOFF);
+        std::scoped_lock lock(camera_.mutex());
+
+        for (const long release_mode : {XSDK_RELEASE_N_BULBS1OFF, XSDK_RELEASE_N_BULBOFF}) {
+            long shot_opt = 0;
+            long af_status = 0;
+            if (camera_.api_->release(camera_.handle_, release_mode, &shot_opt, &af_status) == XSDK_COMPLETE) {
+                camera_.camera_bulb_active_ = false;
+                return;
+            }
+            long api_code = 0;
+            long error_code = 0;
+            camera_.api_->get_error_number(camera_.handle_, &api_code, &error_code);
+            if (error_code != XSDK_ERRCODE_UNSUPPORTED) {
+                break;
+            }
+        }
+        camera_.api_->throw_error(camera_.handle_, "XSDK_Release(bulb_stop)");
     }
 
     void Capture::bulb_stop(long release_mode)
@@ -262,6 +278,9 @@ namespace fujifilm::camera {
     {
         std::scoped_lock lock(camera_.mutex());
 
+        if (!queue_head(*camera_.api_, camera_.handle_)) {
+            throw Error("no image in camera buffer", API_CODE_DeleteImage, XSDK_ERRCODE_SEQUENCE);
+        }
         if (camera_.api_->delete_image(camera_.handle_) != XSDK_COMPLETE) {
             camera_.api_->throw_error(camera_.handle_, "XSDK_DeleteImage");
         }

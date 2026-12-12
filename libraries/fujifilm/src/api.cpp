@@ -40,10 +40,55 @@ namespace fujifilm::impl {
     }
 
 
+    namespace {
+
+        const char* error_name(long error_code) noexcept
+        {
+            switch (error_code) {
+                case XSDK_ERRCODE_SEQUENCE: return "sequence";
+                case XSDK_ERRCODE_PARAM: return "param";
+                case XSDK_ERRCODE_INVALID_CAMERA: return "invalid_camera";
+                case XSDK_ERRCODE_LOADLIB: return "loadlib";
+                case XSDK_ERRCODE_UNSUPPORTED: return "unsupported";
+                case XSDK_ERRCODE_BUSY: return "busy";
+                case XSDK_ERRCODE_AF_TIMEOUT: return "af_timeout";
+                case XSDK_ERRCODE_SHOOT_ERROR: return "shoot_error";
+                case XSDK_ERRCODE_FRAME_FULL: return "frame_full";
+                case XSDK_ERRCODE_STANDBY: return "standby";
+                case XSDK_ERRCODE_NODRIVER: return "nodriver";
+                case XSDK_ERRCODE_NO_MODEL_MODULE: return "no_model_module";
+                case XSDK_ERRCODE_API_NOTFOUND: return "api_notfound";
+                case XSDK_ERRCODE_API_MISMATCH: return "api_mismatch";
+                case XSDK_ERRCODE_INVALID_USBMODE: return "invalid_usbmode";
+                case XSDK_ERRCODE_FORCEMODE_BUSY: return "forcemode_busy";
+                case XSDK_ERRCODE_RUNNING_OTHER_FUNCTION: return "running_other_function";
+                case XSDK_ERRCODE_COMMUNICATION: return "communication";
+                case XSDK_ERRCODE_TIMEOUT: return "timeout";
+                case XSDK_ERRCODE_COMBINATION: return "combination";
+                case XSDK_ERRCODE_WRITEERROR: return "writeerror";
+                case XSDK_ERRCODE_CARDFULL: return "cardfull";
+                case XSDK_ERRCODE_HARDWARE: return "hardware";
+                case XSDK_ERRCODE_INTERNAL: return "internal";
+                case XSDK_ERRCODE_MEMFULL: return "memfull";
+                case XSDK_ERRCODE_UNKNOWN: return "unknown";
+            }
+            return nullptr;
+        }
+
+    } // namespace
+
+
     std::string format_error(const char* what, long api_code, long error_code)
     {
         std::ostringstream oss;
-        oss << what << " failed (api=0x" << std::hex << std::uppercase << api_code << ", err=0x" << error_code << ")";
+        oss << what << " failed (api=0x" << std::hex << std::uppercase << api_code << ", err=0x" << error_code;
+        if (const char* name = error_name(error_code)) {
+            oss << " " << name;
+        }
+        oss << ")";
+        if (error_code == XSDK_ERRCODE_RUNNING_OTHER_FUNCTION || error_code == XSDK_ERRCODE_BUSY) {
+            oss << " : the camera is still exposing or processing an image ; wait, then read it with 'fuji capture read'";
+        }
         return oss.str();
     }
 

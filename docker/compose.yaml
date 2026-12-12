@@ -26,6 +26,8 @@ services:
     working_dir: /home/${DEVELOPER}
 
     env_file: ${CONTEXT}/.env
+    device_cgroup_rules:
+      - "c 189:* rmw"
 
     volumes:
       # build configuration (read-only)
@@ -45,6 +47,8 @@ services:
       # other
       - cache-shell:/home/${DEVELOPER}/.cache/shell
       - /tmp/.X11-unix:/tmp/.X11-unix
+      - /dev/bus/usb:/dev/bus/usb
+      - /run/udev:/run/udev:ro
 
 volumes:
   # libraries
