@@ -10,9 +10,7 @@ namespace fujifilm::camera {
     {
         std::scoped_lock lock(camera_.mutex());
 
-        if (camera_.api_->set_ae_mode(camera_.handle_, ae_mode) != XSDK_COMPLETE) {
-            camera_.api_->throw_error(camera_.handle_, "XSDK_SetAEMode");
-        }
+        camera_.call("XSDK_SetAEMode", [&] { return camera_.api_->set_ae_mode(camera_.handle_, ae_mode); });
     }
 
     long Exposure::ae_mode() const
@@ -21,9 +19,7 @@ namespace fujifilm::camera {
 
         long ae_mode = 0;
 
-        if (camera_.api_->get_ae_mode(camera_.handle_, &ae_mode) != XSDK_COMPLETE) {
-            camera_.api_->throw_error(camera_.handle_, "XSDK_GetAEMode");
-        }
+        camera_.call("XSDK_GetAEMode", [&] { return camera_.api_->get_ae_mode(camera_.handle_, &ae_mode); });
         return ae_mode;
     }
 
@@ -32,9 +28,7 @@ namespace fujifilm::camera {
     {
         std::scoped_lock lock(camera_.mutex());
 
-        if (camera_.api_->set_aperture(camera_.handle_, f) != XSDK_COMPLETE) {
-            camera_.api_->throw_error(camera_.handle_, "XSDK_SetAperture");
-        }
+        camera_.call("XSDK_SetAperture", [&] { return camera_.api_->set_aperture(camera_.handle_, f); });
     }
 
     long Exposure::aperture() const
@@ -43,9 +37,7 @@ namespace fujifilm::camera {
 
         long f = 0;
 
-        if (camera_.api_->get_aperture(camera_.handle_, &f) != XSDK_COMPLETE) {
-            camera_.api_->throw_error(camera_.handle_, "XSDK_GetAperture");
-        }
+        camera_.call("XSDK_GetAperture", [&] { return camera_.api_->get_aperture(camera_.handle_, &f); });
         return f;
     }
 
@@ -54,9 +46,7 @@ namespace fujifilm::camera {
     {
         std::scoped_lock lock(camera_.mutex());
 
-        if (camera_.api_->set_sensitivity(camera_.handle_, iso) != XSDK_COMPLETE) {
-            camera_.api_->throw_error(camera_.handle_, "XSDK_SetSensitivity");
-        }
+        camera_.call("XSDK_SetSensitivity", [&] { return camera_.api_->set_sensitivity(camera_.handle_, iso); });
     }
 
     long Exposure::iso() const
@@ -65,9 +55,7 @@ namespace fujifilm::camera {
 
         long iso = 0;
 
-        if (camera_.api_->get_sensitivity(camera_.handle_, &iso) != XSDK_COMPLETE) {
-            camera_.api_->throw_error(camera_.handle_, "XSDK_GetSensitivity");
-        }
+        camera_.call("XSDK_GetSensitivity", [&] { return camera_.api_->get_sensitivity(camera_.handle_, &iso); });
         return iso;
     }
 
@@ -76,18 +64,14 @@ namespace fujifilm::camera {
     {
         std::scoped_lock lock(camera_.mutex());
 
-        if (camera_.api_->set_shutter_speed(camera_.handle_, shutter_speed, 0) != XSDK_COMPLETE) {
-            camera_.api_->throw_error(camera_.handle_, "XSDK_SetShutterSpeed");
-        }
+        camera_.call("XSDK_SetShutterSpeed", [&] { return camera_.api_->set_shutter_speed(camera_.handle_, shutter_speed, 0); });
     }
 
     void Exposure::set_bulb_mode()
     {
         std::scoped_lock lock(camera_.mutex());
 
-        if (camera_.api_->set_shutter_speed(camera_.handle_, 0, 1) != XSDK_COMPLETE) {
-            camera_.api_->throw_error(camera_.handle_, "XSDK_SetShutterSpeed(bulb)");
-        }
+        camera_.call("XSDK_SetShutterSpeed(bulb)", [&] { return camera_.api_->set_shutter_speed(camera_.handle_, 0, 1); });
     }
 
     Exposure::ShutterSpeed Exposure::shutter_speed() const
@@ -97,9 +81,7 @@ namespace fujifilm::camera {
         long shutter_speed = 0;
         long bulb = 0;
 
-        if (camera_.api_->get_shutter_speed(camera_.handle_, &shutter_speed, &bulb) != XSDK_COMPLETE) {
-            camera_.api_->throw_error(camera_.handle_, "XSDK_GetShutterSpeed");
-        }
+        camera_.call("XSDK_GetShutterSpeed", [&] { return camera_.api_->get_shutter_speed(camera_.handle_, &shutter_speed, &bulb); });
         return ShutterSpeed{
             .value = shutter_speed,
             .bulb = bulb != 0,

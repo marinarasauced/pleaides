@@ -159,9 +159,6 @@ namespace fujicli {
     /** @brief Prints the attributes of `group` under `prefix`. */
     void print_group(std::string_view prefix, const Group& group, fujifilm::Camera& camera);
 
-    /** @brief Runs `fn` and runs it again while the camera is busy (`XSDK_ERRCODE_BUSY`), for at most `timeout`. */
-    void retry_busy(const std::function<void()>& fn, ms timeout = ms{5000});
-
     /** @brief Applies `value` to `camera` and prints `[ok]   label : display`. */
     void apply_setting(std::string_view label, const Value& value, fujifilm::Camera& camera);
 
@@ -171,13 +168,10 @@ namespace fujicli {
     /** @brief Dispatches `args` against `table`. */
     void dispatch(Args& args, std::string_view path, std::span<const Entry> table);
 
-    /** @brief Lock file that lets one `fuji` process use the camera at a time. */
-    inline constexpr const char* LOCK_PATH = "/tmp/fuji.lock";
+    /** @brief Returns an SDK that prints a note if it must wait for another program to release the camera. */
+    fujifilm::SDK make_sdk();
 
-    /** @brief Takes the camera lock for the life of the process ; waits if another `fuji` holds it. */
-    void lock_camera();
-
-    /** @brief Takes the camera lock and opens a session to the first USB camera. */
+    /** @brief Opens a session to the first USB camera ; waits if another program uses it. */
     fujifilm::Camera open_camera();
 
 } // namespace fujicli

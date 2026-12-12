@@ -2,8 +2,10 @@
 
 #include "fujifilm/image.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <optional>
+#include <string>
 
 
 namespace fujifilm {
@@ -12,6 +14,25 @@ namespace fujifilm {
 
 
     namespace camera {
+
+        /**
+         * @brief Result of `Capture::expose()`.
+         */
+        struct ExposeResult {
+            /** Time the shutter was open. */
+            std::chrono::milliseconds elapsed{0};
+            /** The exposure ended early because `cancel` became true. */
+            bool interrupted{false};
+            /** The AE mode was not manual, so `expose()` set it to manual. */
+            bool set_manual{false};
+            /** The shutter speed that `expose()` replaced with bulb, if it was not bulb. */
+            std::optional<long> replaced_shutter;
+            /** `replaced_shutter` was set back after the exposure. */
+            bool restored{false};
+            /** Why `replaced_shutter` was not set back, if it failed. */
+            std::optional<std::string> restore_error;
+        };
+
 
         /**
          * @brief Camera subcontroller for capture ; i.e., shutter, bulb, sd, and image transfer.
@@ -24,6 +45,7 @@ namespace fujifilm {
              * @brief Triggers a single shutter release with default release flags (`XSDK_RELEASE_SHOOT_S1OFF` : S1 on, S2 on, S1 off).
              * 
              * @details
+             * Throws `Error` if the shutter speed is bulb ; use `expose()` for a bulb exposure.
              * The shutter release is non-blocking.
              * Poll the buffer with `wait_for_image()` or `read_image()` for completion of the capture.
              */
@@ -66,9 +88,21 @@ namespace fujifilm {
             /**
              * @brief Executes a timed bulb exposure of `duration`.
              * 
+             * @details
+             * If the shutter speed is not bulb, it sets manual AE and bulb first.
+             * After the exposure it sets the replaced shutter speed back if `restore_shutter` is true.
+             * The exposure ends early when `cancel` becomes true ; the shutter always closes.
+             * Read the image after it with `wait_for_image()`.
+             * 
              * @param duration Exposure duration.
+             * @param cancel Optional flag that ends the exposure early ; it can be set from a signal handler or another thread.
+             * @param restore_shutter Sets the replaced shutter speed back after the exposure.
              */
-            void expose(std::chrono::milliseconds duration);
+            ExposeResult expose(
+                std::chrono::milliseconds duration,
+                const std::atomic<bool>* cancel = nullptr,
+                bool restore_shutter = true
+            );
 
 
             void set_recording_mode(long recording_mode);
@@ -120,8 +154,18 @@ namespace fujifilm {
 
             /**
              * @brief Drops the image at the head of the queue without touching the camera's sd card.
+             * 
+             * @details
+             * Throws `Error` (`XSDK_ERRCODE_SEQUENCE`) if the buffer is empty.
              */
             void discard();
+
+            /**
+             * @brief Waits up to `timeout` for an image in the buffer, then drops it.
+             * 
+             * @return `true` if an image was dropped, `false` if the buffer stayed empty.
+             */
+            bool discard(std::chrono::milliseconds timeout);
 
         private:
 

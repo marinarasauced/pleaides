@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -83,9 +84,26 @@ namespace fujifilm {
          */
         [[nodiscard]] Camera open(int index, long interface_type);
 
+        /**
+         * @brief Sets a function that runs once if `detect()` or `open()` must wait for the device lock.
+         *
+         * @details
+         * One process at a time uses the camera : `open()` takes an exclusive lock on `lock_path()` for the life of the `Camera`,
+         * and `detect()` takes it for the call. A second process waits until the first one releases it.
+         */
+        void on_lock_wait(std::function<void()> callback) { on_lock_wait_ = std::move(callback); }
+
+        /** @brief Returns the device lock file : `$FUJIFILM_LOCK`, or `/tmp/fujifilm.lock`. */
+        [[nodiscard]] static std::string lock_path();
+
     private:
 
+        [[nodiscard]] int lock() const;
+        [[nodiscard]] long detect_unlocked(long interface_type) const;
+        [[nodiscard]] Camera open_locked(int index, long interface_type, int fd);
+
         std::shared_ptr<impl::API> api_;
+        std::function<void()> on_lock_wait_;
     };
 
 } // namespace fujifilm

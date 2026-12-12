@@ -18,8 +18,7 @@ namespace fujicli {
     void run_detect(Args& args)
     {
         args.finish();
-        lock_camera();
-        const long count = fujifilm::SDK().detect();
+        const long count = make_sdk().detect();
         say(Style::ok, "[ok]   detect : " + std::to_string(count) + " camera(s)");
     }
 
@@ -33,8 +32,7 @@ namespace fujicli {
     void run_smoke(Args& args)
     {
         args.finish();
-        lock_camera();
-        fujifilm::SDK sdk;
+        auto sdk = make_sdk();
         say(Style::run, "[run]  detect");
         const long count = sdk.detect();
         if (count < 1) {

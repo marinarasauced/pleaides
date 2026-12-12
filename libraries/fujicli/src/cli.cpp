@@ -4,8 +4,6 @@
 
 #include <fujifilm/xt5.hpp>
 
-#include <fcntl.h>
-#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
 
@@ -454,26 +452,9 @@ namespace fujicli {
         }
     }
 
-    void retry_busy(const std::function<void()>& fn, ms timeout)
-    {
-        const auto deadline = std::chrono::steady_clock::now() + timeout;
-        while (true) {
-            try {
-                fn();
-                return;
-            } catch (const fujifilm::Error& e) {
-                const bool busy = e.error_code() == XSDK_ERRCODE_BUSY || e.error_code() == XSDK_ERRCODE_RUNNING_OTHER_FUNCTION;
-                if (!busy || std::chrono::steady_clock::now() >= deadline) {
-                    throw;
-                }
-            }
-            std::this_thread::sleep_for(ms{200});
-        }
-    }
-
     void apply_setting(std::string_view label, const Value& value, fujifilm::Camera& camera)
     {
-        retry_busy([&] { value.apply(camera); });
+        value.apply(camera);
         say(Style::ok, "[ok]   " + std::string(label) + " : " + value.display);
     }
 
@@ -541,26 +522,16 @@ namespace fujicli {
         apply_setting(label, value, camera);
     }
 
-    void lock_camera()
+    fujifilm::SDK make_sdk()
     {
-        static int fd = -1;
-        if (fd >= 0) {
-            return;
-        }
-        fd = ::open(LOCK_PATH, O_RDWR | O_CREAT | O_CLOEXEC, 0666);
-        if (fd < 0) {
-            return;
-        }
-        if (::flock(fd, LOCK_EX | LOCK_NB) != 0) {
-            say(Style::note, "       waiting for another fuji command to finish");
-            ::flock(fd, LOCK_EX);
-        }
+        fujifilm::SDK sdk;
+        sdk.on_lock_wait([] { say(Style::note, "       waiting for another program to release the camera"); });
+        return sdk;
     }
 
     fujifilm::Camera open_camera()
     {
-        lock_camera();
-        return fujifilm::SDK().open();
+        return make_sdk().open();
     }
 
 } // namespace fujicli

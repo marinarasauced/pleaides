@@ -8,6 +8,7 @@
 #include <cstring>
 #include <iomanip>
 #include <sstream>
+#include <string_view>
 
 
 namespace fujifilm::impl {
@@ -87,7 +88,9 @@ namespace fujifilm::impl {
         }
         oss << ")";
         if (error_code == XSDK_ERRCODE_RUNNING_OTHER_FUNCTION || error_code == XSDK_ERRCODE_BUSY) {
-            oss << " : the camera is still exposing or processing an image ; wait, then read it with 'fuji capture read'";
+            oss << " : the camera is still exposing or processing an image";
+        } else if (error_code == XSDK_ERRCODE_COMBINATION && std::string_view(what).starts_with("XSDK_Set")) {
+            oss << " : the camera does not accept this value now ; control priority is camera, a dial is not at A, or the value does not fit the current mode";
         }
         return oss.str();
     }

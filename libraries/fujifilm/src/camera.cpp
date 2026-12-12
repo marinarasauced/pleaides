@@ -6,7 +6,11 @@
 #include "fujifilm/camera/focus.hpp"
 #include "fujifilm/camera/preset.hpp"
 #include "fujifilm/camera/properties.hpp"
+#include "fujifilm/error.hpp"
 
+#include <unistd.h>
+
+#include <thread>
 #include <type_traits>
 #include <utility>
 
@@ -19,13 +23,33 @@ namespace fujifilm {
     Camera::Camera(
         std::shared_ptr<impl::API> api,
         void* handle,
-        long camera_mode
+        long camera_mode,
+        int lock_fd
     ) :
         api_(std::move(api)),
         handle_(handle),
         camera_mode_(camera_mode),
+        lock_fd_(lock_fd),
         mutex_(std::make_unique<std::mutex>())
     {
+    }
+
+    void Camera::call(const char* what, const std::function<long()>& fn, std::optional<std::chrono::milliseconds> timeout) const
+    {
+        const auto deadline = std::chrono::steady_clock::now() + timeout.value_or(busy_timeout_);
+        while (true) {
+            if (fn() == XSDK_COMPLETE) {
+                return;
+            }
+            long api_code = 0;
+            long error_code = 0;
+            api_->get_error_number(handle_, &api_code, &error_code);
+            const bool busy = error_code == XSDK_ERRCODE_BUSY || error_code == XSDK_ERRCODE_RUNNING_OTHER_FUNCTION;
+            if (!busy || std::chrono::steady_clock::now() >= deadline) {
+                throw Error(impl::format_error(what, api_code, error_code), api_code, error_code);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds{200});
+        }
     }
 
     void Camera::close() noexcept
@@ -44,6 +68,10 @@ namespace fujifilm {
             api_->close(handle_);
             handle_ = nullptr;
         }
+        if (lock_fd_ >= 0) {
+            ::close(lock_fd_);
+            lock_fd_ = -1;
+        }
     }
 
     Camera::~Camera()
@@ -56,6 +84,8 @@ namespace fujifilm {
         handle_(std::exchange(other.handle_, nullptr)),
         camera_mode_(std::exchange(other.camera_mode_, 0)),
         camera_bulb_active_(std::exchange(other.camera_bulb_active_, false)),
+        lock_fd_(std::exchange(other.lock_fd_, -1)),
+        busy_timeout_(other.busy_timeout_),
         mutex_(std::move(other.mutex_))
     {
     }
@@ -68,6 +98,8 @@ namespace fujifilm {
             handle_ = std::exchange(other.handle_, nullptr);
             camera_mode_ = std::exchange(other.camera_mode_, 0);
             camera_bulb_active_ = std::exchange(other.camera_bulb_active_, false);
+            lock_fd_ = std::exchange(other.lock_fd_, -1);
+            busy_timeout_ = other.busy_timeout_;
             mutex_ = std::move(other.mutex_);
         }
         return *this;
@@ -79,9 +111,7 @@ namespace fujifilm {
         std::scoped_lock lock(*mutex_);
 
         XSDK_DeviceInformation raw{};
-        if (api_->get_device_info(handle_, &raw) != XSDK_COMPLETE) {
-            api_->throw_error(handle_, "XSDK_GetDeviceInfo");
-        }
+        call("XSDK_GetDeviceInfo", [&] { return api_->get_device_info(handle_, &raw); });
         return Info{
             .vendor = impl::fixed_cstr(raw.strVendor, sizeof(raw.strVendor)),
             .manufacturer = impl::fixed_cstr(raw.strManufacturer, sizeof(raw.strManufacturer)),
@@ -96,9 +126,7 @@ namespace fujifilm {
     {
         std::scoped_lock lock(*mutex_);
 
-        if (api_->set_priority_mode(handle_, priority_mode) != XSDK_COMPLETE) {
-            api_->throw_error(handle_, "XSDK_SetPriorityMode");
-        }
+        call("XSDK_SetPriorityMode", [&] { return api_->set_priority_mode(handle_, priority_mode); });
     }
 
     long Camera::priority() const
@@ -107,9 +135,7 @@ namespace fujifilm {
 
         long priority_mode = 0;
 
-        if (api_->get_priority_mode(handle_, &priority_mode) != XSDK_COMPLETE) {
-            api_->throw_error(handle_, "XSDK_GetPriorityMode");
-        }
+        call("XSDK_GetPriorityMode", [&] { return api_->get_priority_mode(handle_, &priority_mode); });
         return priority_mode;
     }
 
@@ -169,7 +195,6 @@ namespace fujifilm {
     void* Camera::raw_set_prop_fn() const noexcept { return reinterpret_cast<void*>(api_->set_prop); }
     void* Camera::raw_get_prop_fn() const noexcept { return reinterpret_cast<void*>(api_->get_prop); }
     void* Camera::raw_cap_prop_fn() const noexcept { return reinterpret_cast<void*>(api_->cap_prop); }
-    void Camera::throw_last_error(const char* what) const { api_->throw_error(handle_, what); }
 
 
     namespace camera {

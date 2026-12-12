@@ -1,5 +1,6 @@
 #include "commands.hpp"
 
+#include <fujifilm/units.hpp>
 #include <fujifilm/xt5.hpp>
 
 #include <signal.h>
@@ -13,6 +14,7 @@
 #include <cstdio>
 #include <fstream>
 #include <map>
+#include <atomic>
 #include <optional>
 #include <stdexcept>
 
@@ -158,45 +160,13 @@ namespace fujicli {
                 && options.settings.contains("exposure.shutter_speed")
                 && !options.settings.contains("exposure.ae_mode")) {
                 if (camera.exposure().ae_mode() != XSDK_AE_OFF) {
-                    retry_busy([&] { camera.exposure().set_ae_mode(XSDK_AE_OFF); });
+                    camera.exposure().set_ae_mode(XSDK_AE_OFF);
                     say(Style::ok, "[ok]   exposure.ae_mode : manual");
                 }
             }
         }
 
         /** @brief Sets manual AE mode and bulb shutter if the camera is not in bulb mode. */
-        /** @brief Sets bulb if necessary and returns the shutter speed it replaced, or `std::nullopt`. */
-        std::optional<long> ensure_bulb(fujifilm::Camera& camera, const CaptureOptions& options)
-        {
-            if (options.settings.contains("exposure.shutter_speed")) {
-                return std::nullopt;
-            }
-            fujifilm::camera::Exposure::ShutterSpeed before;
-            retry_busy([&] { before = camera.exposure().shutter_speed(); });
-            if (before.bulb) {
-                return std::nullopt;
-            }
-            say(Style::note, "       shutter is not bulb : setting it");
-            if (camera.exposure().ae_mode() != XSDK_AE_OFF) {
-                retry_busy([&] { camera.exposure().set_ae_mode(XSDK_AE_OFF); });
-                say(Style::ok, "[ok]   exposure.ae_mode : manual");
-            }
-            retry_busy([&] { camera.exposure().set_bulb_mode(); });
-            say(Style::ok, "[ok]   exposure.shutter_speed : bulb");
-            return before.value;
-        }
-
-        /** @brief Sets the shutter speed back to `value` ; prints a note if the camera refuses. */
-        void restore_shutter(fujifilm::Camera& camera, long value) noexcept
-        {
-            try {
-                retry_busy([&] { camera.exposure().set_shutter_speed(value); }, ms{30000});
-                say(Style::ok, "[ok]   exposure.shutter_speed : " + shutter_text(value) + " (restored)");
-            } catch (const std::exception& e) {
-                say(Style::note, std::string("       shutter speed not restored : ") + e.what());
-            }
-        }
-
         void save(const fujifilm::Image& image, const std::string& path)
         {
             std::ofstream out(path, std::ios::binary | std::ios::trunc);
@@ -255,25 +225,8 @@ namespace fujicli {
                 }
                 timeout = ms{v};
             }
-            auto camera = open_camera();
-            const auto deadline = std::chrono::steady_clock::now() + timeout;
-            while (true) {
-                try {
-                    camera.capture().discard();
-                    break;
-                } catch (const fujifilm::Error& e) {
-                    const bool empty = e.error_code() == XSDK_ERRCODE_SEQUENCE;
-                    if (!(empty || e.error_code() == XSDK_ERRCODE_BUSY)) {
-                        throw;
-                    }
-                    if (std::chrono::steady_clock::now() >= deadline) {
-                        if (empty) {
-                            throw std::runtime_error("capture discard : no image in the camera buffer");
-                        }
-                        throw;
-                    }
-                }
-                std::this_thread::sleep_for(ms{200});
+            if (!open_camera().capture().discard(timeout)) {
+                throw std::runtime_error("capture discard : no image in the camera buffer");
             }
             say(Style::ok, "[ok]   capture discard : dropped head image from camera buffer");
         }
@@ -289,41 +242,34 @@ namespace fujicli {
         constexpr std::string_view ALIAS_FOCUS_MODE[]    = {"--focus-mode"};
         constexpr std::string_view ALIAS_FOCUS_POS[]     = {"--focus"};
 
-        volatile std::sig_atomic_t interrupted = 0;
+        std::atomic<bool> interrupted{false};
 
-        void on_interrupt(int) { interrupted = 1; }
+        void on_interrupt(int) { interrupted = true; }
 
-        /**
-         * @brief Runs a bulb exposure of `duration`; Ctrl-C (SIGINT) or SIGTERM closes the shutter early.
-         *
-         * A second signal ends the program, because the handler is reset after the first one.
-         */
-        void expose_interruptible(fujifilm::Camera& camera, ms duration)
-        {
-            struct sigaction action{};
-            action.sa_handler = on_interrupt;
-            action.sa_flags = SA_RESETHAND;
-            sigemptyset(&action.sa_mask);
+        /** @brief Sets SIGINT and SIGTERM to end a bulb exposure early, for the life of the object ; a second signal ends the program. */
+        struct InterruptScope {
             struct sigaction old_int{}, old_term{};
-            sigaction(SIGINT, &action, &old_int);
-            sigaction(SIGTERM, &action, &old_term);
-            interrupted = 0;
 
-            retry_busy([&] { camera.capture().bulb_start(); });
-            const auto start = std::chrono::steady_clock::now();
-            const auto end = start + duration;
-            while (!interrupted && std::chrono::steady_clock::now() < end) {
-                std::this_thread::sleep_for(std::min(ms{50}, std::chrono::duration_cast<ms>(end - std::chrono::steady_clock::now())));
+            InterruptScope()
+            {
+                struct sigaction action{};
+                action.sa_handler = on_interrupt;
+                action.sa_flags = SA_RESETHAND;
+                sigemptyset(&action.sa_mask);
+                interrupted = false;
+                sigaction(SIGINT, &action, &old_int);
+                sigaction(SIGTERM, &action, &old_term);
             }
-            camera.capture().bulb_stop();
 
-            sigaction(SIGINT, &old_int, nullptr);
-            sigaction(SIGTERM, &old_term, nullptr);
-            if (interrupted) {
-                const auto done = std::chrono::duration_cast<ms>(std::chrono::steady_clock::now() - start);
-                say(Style::note, "       interrupted : shutter closed after " + std::to_string(done.count()) + " ms");
+            ~InterruptScope()
+            {
+                sigaction(SIGINT, &old_int, nullptr);
+                sigaction(SIGTERM, &old_term, nullptr);
             }
-        }
+
+            InterruptScope(const InterruptScope&) = delete;
+            InterruptScope& operator=(const InterruptScope&) = delete;
+        };
 
     } // namespace
 
@@ -334,25 +280,22 @@ namespace fujicli {
         auto camera = open_camera();
         ensure_manual_if_aperture_and_shutter(camera, options);
         apply(camera, options);
-        fujifilm::camera::Exposure::ShutterSpeed shutter;
-        retry_busy([&] { shutter = camera.exposure().shutter_speed(); });
+        const auto shutter = camera.exposure().shutter_speed();
         if (shutter.bulb) {
             throw std::runtime_error(
                 "shoot : shutter speed is bulb ; set one with --shutter (e.g. --shutter 1/125), or use 'fuji expose <seconds>'"
             );
         }
-        const double seconds = shutter_seconds(shutter.value);
-        if (!options.timeout_set && seconds >= 1.0) {
-            options.timeout += ms{static_cast<long long>(std::llround(2.0 * seconds * 1000.0))};
+        const double seconds = fujifilm::units::shutter_seconds(shutter.value);
+        if (!options.timeout_set) {
+            options.timeout = fujifilm::units::image_timeout(seconds, options.timeout);
         }
         std::string what = "[run]  capture shoot";
         if (seconds >= 1.0) {
-            char buf[48];
-            std::snprintf(buf, sizeof buf, " : %g s exposure", seconds);
-            what += buf;
+            what += " : " + fujifilm::units::shutter_text(shutter.value) + " exposure";
         }
         say(Style::run, what);
-        retry_busy([&] { camera.capture().shoot(); });
+        camera.capture().shoot();
         read(camera, options);
     }
 
@@ -364,20 +307,29 @@ namespace fujicli {
         }
         auto camera = open_camera();
         apply(camera, options);
-        const auto previous = ensure_bulb(camera, options);
+        const auto before = camera.exposure().shutter_speed();
         say(Style::run, "[run]  capture expose : " + std::to_string(options.duration->count()) + " ms");
-        try {
-            expose_interruptible(camera, *options.duration);
-            read(camera, options);
-        } catch (...) {
-            if (previous) {
-                restore_shutter(camera, *previous);
-            }
-            throw;
+        if (!before.bulb) {
+            say(Style::note, "       shutter was " + shutter_text(before.value) + " : bulb for the exposure");
         }
-        if (previous) {
-            restore_shutter(camera, *previous);
+
+        fujifilm::camera::ExposeResult result;
+        {
+            InterruptScope scope;
+            result = camera.capture().expose(*options.duration, &interrupted, !options.settings.contains("exposure.shutter_speed"));
         }
+        if (result.set_manual) {
+            say(Style::ok, "[ok]   exposure.ae_mode : manual");
+        }
+        if (result.interrupted) {
+            say(Style::note, "       interrupted : shutter closed after " + std::to_string(result.elapsed.count()) + " ms");
+        }
+        if (result.restored) {
+            say(Style::ok, "[ok]   exposure.shutter_speed : " + shutter_text(*result.replaced_shutter) + " (restored)");
+        } else if (result.restore_error) {
+            say(Style::note, "       shutter speed not restored : " + *result.restore_error);
+        }
+        read(camera, options);
     }
 
     std::span<const Entry> capture_commands()

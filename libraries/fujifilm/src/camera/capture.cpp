@@ -1,9 +1,11 @@
 
 #include "api.hpp"
 #include "fujifilm/camera/capture.hpp"
+#include "fujifilm/camera/exposure.hpp"
 #include "fujifilm/camera/properties.hpp"
 #include "fujifilm/error.hpp"
 
+#include <algorithm>
 #include <thread>
 
 
@@ -79,7 +81,7 @@ namespace fujifilm::camera {
                         return std::move(*image);
                     }
                 } catch (const Error& e) {
-                    if (e.error_code() != XSDK_ERRCODE_BUSY) {
+                    if (e.error_code() != XSDK_ERRCODE_BUSY && e.error_code() != XSDK_ERRCODE_RUNNING_OTHER_FUNCTION) {
                         throw;
                     }
                 }
@@ -97,6 +99,9 @@ namespace fujifilm::camera {
 
     void Capture::shoot()
     {
+        if (camera_.exposure().shutter_speed().bulb) {
+            throw Error("shoot : shutter speed is bulb ; set a shutter speed, or use expose()", API_CODE_Release, XSDK_ERRCODE_SEQUENCE);
+        }
         shoot(XSDK_RELEASE_SHOOT_S1OFF);
     }
 
@@ -107,9 +112,7 @@ namespace fujifilm::camera {
         long shot_opt = 0;
         long af_status = 0;
 
-        if (camera_.api_->release(camera_.handle_, release_mode, &shot_opt, &af_status) != XSDK_COMPLETE) {
-            camera_.api_->throw_error(camera_.handle_, "XSDK_Release(shoot)");
-        }
+        camera_.call("XSDK_Release(shoot)", [&] { return camera_.api_->release(camera_.handle_, release_mode, &shot_opt, &af_status); });
     }
 
     void Capture::bulb_start()
@@ -124,9 +127,7 @@ namespace fujifilm::camera {
         long shot_opt = 0;
         long af_status = 0;
 
-        if (camera_.api_->release(camera_.handle_, release_mode, &shot_opt, &af_status) != XSDK_COMPLETE) {
-            camera_.api_->throw_error(camera_.handle_, "XSDK_Release(bulb_start)");
-        }
+        camera_.call("XSDK_Release(bulb_start)", [&] { return camera_.api_->release(camera_.handle_, release_mode, &shot_opt, &af_status); });
         camera_.camera_bulb_active_ = true;
     }
 
@@ -158,21 +159,66 @@ namespace fujifilm::camera {
         long shot_opt = 0;
         long af_status = 0;
 
-        if (camera_.api_->release(camera_.handle_, release_mode, &shot_opt, &af_status) != XSDK_COMPLETE) {
-            camera_.api_->throw_error(camera_.handle_, "XSDK_Release(bulb_stop)");
-        }
+        camera_.call("XSDK_Release(bulb_stop)", [&] { return camera_.api_->release(camera_.handle_, release_mode, &shot_opt, &af_status); });
         camera_.camera_bulb_active_ = false;
     }
 
-    void Capture::expose(std::chrono::milliseconds duration)
+    ExposeResult Capture::expose(
+        std::chrono::milliseconds duration,
+        const std::atomic<bool>* cancel,
+        bool restore_shutter
+    )
     {
-        bulb_start();
-        BulbGuard guard{this, true};
-        if (duration > std::chrono::milliseconds::zero()) {
-            std::this_thread::sleep_for(duration);
+        using clock = std::chrono::steady_clock;
+        ExposeResult result;
+        auto exposure = camera_.exposure();
+
+        const auto before = exposure.shutter_speed();
+        if (!before.bulb) {
+            if (exposure.ae_mode() != XSDK_AE_OFF) {
+                exposure.set_ae_mode(XSDK_AE_OFF);
+                result.set_manual = true;
+            }
+            exposure.set_bulb_mode();
+            result.replaced_shutter = before.value;
         }
-        guard.dismiss();
-        bulb_stop();
+
+        const auto restore = [&] {
+            if (!restore_shutter || !result.replaced_shutter) {
+                return;
+            }
+            try {
+                std::scoped_lock lock(camera_.mutex());
+                const auto timeout = std::max(camera_.busy_timeout(), std::chrono::milliseconds{30000} + duration);
+                camera_.call("XSDK_SetShutterSpeed(restore)", [&] {
+                    return camera_.api_->set_shutter_speed(camera_.handle_, *result.replaced_shutter, 0);
+                }, timeout);
+                result.restored = true;
+            } catch (const std::exception& e) {
+                result.restore_error = e.what();
+            }
+        };
+
+        try {
+            bulb_start();
+            BulbGuard guard{this, true};
+            const auto start = clock::now();
+            const auto end = start + duration;
+            const auto stopped = [&] { return cancel != nullptr && cancel->load(); };
+            while (!stopped() && clock::now() < end) {
+                const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(end - clock::now());
+                std::this_thread::sleep_for(std::min(std::chrono::milliseconds{50}, left));
+            }
+            result.interrupted = stopped();
+            guard.dismiss();
+            bulb_stop();
+            result.elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(clock::now() - start);
+        } catch (...) {
+            restore();
+            throw;
+        }
+        restore();
+        return result;
     }
 
 
@@ -180,9 +226,7 @@ namespace fujifilm::camera {
     {
         std::scoped_lock lock(camera_.mutex());
 
-        if (camera_.api_->set_media_record(camera_.handle_, recording_mode) != XSDK_COMPLETE) {
-            camera_.api_->throw_error(camera_.handle_, "XSDK_SetMediaRecord");
-        }
+        camera_.call("XSDK_SetMediaRecord", [&] { return camera_.api_->set_media_record(camera_.handle_, recording_mode); });
     }
 
     long Capture::recording_mode() const
@@ -191,9 +235,7 @@ namespace fujifilm::camera {
 
         long mode = 0;
 
-        if (camera_.api_->get_media_record(camera_.handle_, &mode) != XSDK_COMPLETE) {
-            camera_.api_->throw_error(camera_.handle_, "XSDK_GetMediaRecord");
-        }
+        camera_.call("XSDK_GetMediaRecord", [&] { return camera_.api_->get_media_record(camera_.handle_, &mode); });
         return mode;
     }
 
@@ -223,13 +265,9 @@ namespace fujifilm::camera {
             .info = queue_head_to_image_info(*raw, static_cast<std::size_t>(raw->lPreviewSize), XSDK_IMAGEFORMAT_JPEG),
             .data = std::vector<std::byte>(static_cast<std::size_t>(raw->lPreviewSize)),
         };
-        if (camera_.api_->read_preview(camera_.handle_, reinterpret_cast<unsigned char*>(image.data.data()), static_cast<unsigned long>(image.data.size())) != XSDK_COMPLETE) {
-            camera_.api_->throw_error(camera_.handle_, "XSDK_ReadPreview");
-        }
+        camera_.call("XSDK_ReadPreview", [&] { return camera_.api_->read_preview(camera_.handle_, reinterpret_cast<unsigned char*>(image.data.data()), static_cast<unsigned long>(image.data.size())); });
         if (discard) {
-            if (camera_.api_->delete_image(camera_.handle_) != XSDK_COMPLETE) {
-                camera_.api_->throw_error(camera_.handle_, "XSDK_DeleteImage");
-            }
+            camera_.call("XSDK_DeleteImage", [&] { return camera_.api_->delete_image(camera_.handle_); });
         }
         return image;
     }
@@ -247,9 +285,7 @@ namespace fujifilm::camera {
             .info = queue_head_to_image_info(*raw, static_cast<std::size_t>(raw->lDataSize), raw->lFormat),
             .data = std::vector<std::byte>(static_cast<std::size_t>(raw->lDataSize)),
         };
-        if (camera_.api_->read_image(camera_.handle_, reinterpret_cast<unsigned char*>(image.data.data()), static_cast<unsigned long>(image.data.size())) != XSDK_COMPLETE) {
-            camera_.api_->throw_error(camera_.handle_, "XSDK_ReadImage");
-        }
+        camera_.call("XSDK_ReadImage", [&] { return camera_.api_->read_image(camera_.handle_, reinterpret_cast<unsigned char*>(image.data.data()), static_cast<unsigned long>(image.data.size())); });
         return image;
     }
 
@@ -281,8 +317,29 @@ namespace fujifilm::camera {
         if (!queue_head(*camera_.api_, camera_.handle_)) {
             throw Error("no image in camera buffer", API_CODE_DeleteImage, XSDK_ERRCODE_SEQUENCE);
         }
-        if (camera_.api_->delete_image(camera_.handle_) != XSDK_COMPLETE) {
-            camera_.api_->throw_error(camera_.handle_, "XSDK_DeleteImage");
+        camera_.call("XSDK_DeleteImage", [&] { return camera_.api_->delete_image(camera_.handle_); });
+    }
+
+    bool Capture::discard(std::chrono::milliseconds timeout)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + timeout;
+        while (true) {
+            try {
+                discard();
+                return true;
+            } catch (const Error& e) {
+                const long code = e.error_code();
+                if (code != XSDK_ERRCODE_SEQUENCE && code != XSDK_ERRCODE_BUSY && code != XSDK_ERRCODE_RUNNING_OTHER_FUNCTION) {
+                    throw;
+                }
+                if (std::chrono::steady_clock::now() >= deadline) {
+                    if (code == XSDK_ERRCODE_SEQUENCE) {
+                        return false;
+                    }
+                    throw;
+                }
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds{200});
         }
     }
 

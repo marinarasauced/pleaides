@@ -32,9 +32,6 @@ namespace fujicli {
     /** @brief Returns an SDK shutter speed value as text, e.g. `1/125 s (7812)`. */
     std::string shutter_text(long value);
 
-    /** @brief Returns the seconds of an SDK shutter speed value. */
-    double shutter_seconds(long value);
-
     /** @brief Returns settable attributes in explicit hardware application order. */
     std::span<const Setting> ordered_settings();
 

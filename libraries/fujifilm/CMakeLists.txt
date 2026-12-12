@@ -20,6 +20,7 @@ add_library(fujifilm STATIC
     src/api.cpp
     src/sdk.cpp
     src/image.cpp
+    src/units.cpp
     src/camera.cpp
     src/camera/capture.cpp
     src/camera/exposure.cpp
@@ -50,6 +51,7 @@ install(FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/include/fujifilm/fujifilm.hpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/fujifilm/image.hpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/fujifilm/sdk.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/fujifilm/units.hpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/fujifilm/xt5.hpp"
     DESTINATION "${FUJIFILM_HEADER_DEST}"
 )

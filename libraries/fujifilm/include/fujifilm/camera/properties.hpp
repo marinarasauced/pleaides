@@ -31,9 +31,7 @@ namespace fujifilm::camera {
         {
             std::scoped_lock lock(camera_.mutex());
             auto fn = reinterpret_cast<_XSDK_SetProp>(camera_.raw_set_prop_fn());
-            if (fn(static_cast<XSDK_HANDLE>(camera_.raw_handle()), api_code, param_count, args...) != XSDK_COMPLETE) {
-                camera_.throw_last_error("XSDK_SetProp");
-            }
+            camera_.call("XSDK_SetProp", [&] { return fn(static_cast<XSDK_HANDLE>(camera_.raw_handle()), api_code, param_count, args...); });
         }
 
         /**
@@ -52,9 +50,7 @@ namespace fujifilm::camera {
         {
             std::scoped_lock lock(camera_.mutex());
             auto fn = reinterpret_cast<_XSDK_GetProp>(camera_.raw_get_prop_fn());
-            if (fn(static_cast<XSDK_HANDLE>(camera_.raw_handle()), api_code, param_count, args...) != XSDK_COMPLETE) {
-                camera_.throw_last_error("XSDK_GetProp");
-            }
+            camera_.call("XSDK_GetProp", [&] { return fn(static_cast<XSDK_HANDLE>(camera_.raw_handle()), api_code, param_count, args...); });
         }
 
         /**
@@ -73,9 +69,7 @@ namespace fujifilm::camera {
         {
             std::scoped_lock lock(camera_.mutex());
             auto fn = reinterpret_cast<_XSDK_CapProp>(camera_.raw_cap_prop_fn());
-            if (fn(static_cast<XSDK_HANDLE>(camera_.raw_handle()), api_code, param_count, args...) != XSDK_COMPLETE) {
-                camera_.throw_last_error("XSDK_CapProp");
-            }
+            camera_.call("XSDK_CapProp", [&] { return fn(static_cast<XSDK_HANDLE>(camera_.raw_handle()), api_code, param_count, args...); });
         }
 
     private:

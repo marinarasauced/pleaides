@@ -2,7 +2,11 @@
 #include "cli.hpp"
 #include "commands.hpp"
 
+#include <fujifilm/error.hpp>
+#include <fujifilm/xt5.hpp>
+
 #include <iostream>
+#include <string>
 
 
 namespace fujicli {
@@ -101,6 +105,15 @@ int main(int argc, char** argv)
     } catch (const fujicli::UsageError& e) {
         fujicli::print_error(e.what());
         return 2;
+    } catch (const fujifilm::Error& e) {
+        std::string message = e.what();
+        if (e.error_code() == XSDK_ERRCODE_BUSY || e.error_code() == XSDK_ERRCODE_RUNNING_OTHER_FUNCTION) {
+            message += " ; wait, then read it with 'fuji capture read'";
+        } else if (e.error_code() == XSDK_ERRCODE_COMBINATION && message.find("control priority is camera") != std::string::npos) {
+            message += " ; check with 'fuji camera priority', set it with 'fuji camera priority pc'";
+        }
+        fujicli::print_error(message);
+        return 1;
     } catch (const std::exception& e) {
         fujicli::print_error(e.what());
         return 1;
