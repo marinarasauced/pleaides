@@ -1,3 +1,5 @@
 # Extra apt packages for the image, one or more per line.
 file
 libimage-exiftool-perl
+python3-dev
+pybind11-dev

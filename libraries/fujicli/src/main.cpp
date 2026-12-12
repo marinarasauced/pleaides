@@ -107,7 +107,9 @@ int main(int argc, char** argv)
         return 2;
     } catch (const fujifilm::Error& e) {
         std::string message = e.what();
-        if (e.error_code() == XSDK_ERRCODE_BUSY || e.error_code() == XSDK_ERRCODE_RUNNING_OTHER_FUNCTION) {
+        if (message.find("unread image") != std::string::npos) {
+            message += " ; use 'fuji capture read' or 'fuji capture discard'";
+        } else if (e.error_code() == XSDK_ERRCODE_BUSY || e.error_code() == XSDK_ERRCODE_RUNNING_OTHER_FUNCTION) {
             message += " ; wait, then read it with 'fuji capture read'";
         } else if (e.error_code() == XSDK_ERRCODE_COMBINATION && message.find("control priority is camera") != std::string::npos) {
             message += " ; check with 'fuji camera priority', set it with 'fuji camera priority pc'";

@@ -9,7 +9,7 @@
 namespace fujifilm::impl {
 
     std::string fixed_cstr(const char* s, std::size_t n);
-    std::string format_error(const char* what, long api_code, long error_code);
+    std::string format_error(const char* what, long api_code, long error_code, bool hint = true);
 
     struct API {
         void* handle{nullptr};

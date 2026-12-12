@@ -126,7 +126,26 @@ namespace fujifilm {
     {
         std::scoped_lock lock(*mutex_);
 
-        call("XSDK_SetPriorityMode", [&] { return api_->set_priority_mode(handle_, priority_mode); });
+        try {
+            call("XSDK_SetPriorityMode", [&] { return api_->set_priority_mode(handle_, priority_mode); });
+        } catch (const Error& e) {
+            if (e.error_code() != XSDK_ERRCODE_BUSY && e.error_code() != XSDK_ERRCODE_RUNNING_OTHER_FUNCTION) {
+                throw;
+            }
+            XSDK_ImageInformation head{};
+            head.lFormat = XSDK_IMAGEFORMAT_NONE;
+            const bool pending = api_->read_image_info(handle_, &head) == XSDK_COMPLETE
+                && (head.lFormat & 0x00FF) != XSDK_IMAGEFORMAT_NONE;
+            if (!pending) {
+                throw;
+            }
+            throw Error(
+                impl::format_error("XSDK_SetPriorityMode", e.api_code(), e.error_code(), false)
+                    + " : the camera buffer has an unread image ; read or discard it first",
+                e.api_code(),
+                e.error_code()
+            );
+        }
     }
 
     long Camera::priority() const

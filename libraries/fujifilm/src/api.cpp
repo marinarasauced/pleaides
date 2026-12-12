@@ -79,7 +79,7 @@ namespace fujifilm::impl {
     } // namespace
 
 
-    std::string format_error(const char* what, long api_code, long error_code)
+    std::string format_error(const char* what, long api_code, long error_code, bool hint)
     {
         std::ostringstream oss;
         oss << what << " failed (api=0x" << std::hex << std::uppercase << api_code << ", err=0x" << error_code;
@@ -87,6 +87,9 @@ namespace fujifilm::impl {
             oss << " " << name;
         }
         oss << ")";
+        if (!hint) {
+            return oss.str();
+        }
         if (error_code == XSDK_ERRCODE_RUNNING_OTHER_FUNCTION || error_code == XSDK_ERRCODE_BUSY) {
             oss << " : the camera is still exposing or processing an image";
         } else if (error_code == XSDK_ERRCODE_COMBINATION && std::string_view(what).starts_with("XSDK_Set")) {

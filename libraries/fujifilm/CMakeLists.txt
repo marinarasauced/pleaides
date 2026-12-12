@@ -97,6 +97,24 @@ install(TARGETS fujifilm
     EXPORT fujifilmTargets
 )
 
+option(FUJIFILM_PYTHON "Build the fujifilm Python module if pybind11 is found" ON)
+if(FUJIFILM_PYTHON)
+    find_package(Python3 COMPONENTS Interpreter Development.Module)
+    find_package(pybind11 CONFIG QUIET)
+    if(Python3_FOUND AND pybind11_FOUND)
+        pybind11_add_module(fujifilm_python MODULE py/module.cpp)
+        set_target_properties(fujifilm_python PROPERTIES OUTPUT_NAME fujifilm)
+        target_compile_features(fujifilm_python PRIVATE cxx_std_20)
+        target_include_directories(fujifilm_python PRIVATE ${FUJIFILM_VENDOR_INCLUDE_DIR})
+        target_link_libraries(fujifilm_python PRIVATE fujifilm::fujifilm)
+        install(TARGETS fujifilm_python
+            LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}/python3"
+        )
+    else()
+        message(STATUS "fujifilm : Python module skipped (needs python3-dev and pybind11-dev)")
+    endif()
+endif()
+
 install(EXPORT fujifilmTargets
     FILE fujifilmConfig.cmake
     NAMESPACE fujifilm::

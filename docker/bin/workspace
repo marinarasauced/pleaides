@@ -45,6 +45,7 @@ INSTALLABLE = (
     ("CMAKE_PREFIX_PATH", ""),
     ("LD_LIBRARY_PATH", "/lib"),
     ("PKG_CONFIG_PATH", "/lib/pkgconfig"),
+    ("PYTHONPATH", "/lib/python3"),
     ("PATH", "/bin"),
 )
 XML_DEPENDENCIES = (
